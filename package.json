@@ -1,0 +1,10 @@
+{
+  "name": "ear-melody",
+  "version": "1.0.0",
+  "description": "Minimalist functional ear training app for melodic transcription",
+  "type": "module",
+  "scripts": {
+    "dev": "python3 -m http.server 4173",
+    "test": "node --test tests/*.test.js"
+  }
+}

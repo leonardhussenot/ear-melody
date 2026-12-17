@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tonic — Minimalist Melodic Ear Training</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="brand-name">Tonic</span>
+        <span class="brand-tag">Relative Ear</span>
+      </div>
+
+      <div class="topbar-controls">
+        <div class="segmented" role="group" aria-label="Melody source">
+          <button type="button" class="seg-btn" data-source="familiar">Familiar</button>
+          <button type="button" class="seg-btn" data-source="mixed">Mixed</button>
+          <button type="button" class="seg-btn" data-source="fresh">Fresh</button>
+        </div>
+
+        <div class="streak-pill" id="streak-pill" title="Clean consecutive melodies">
+          <span class="streak-dot" aria-hidden="true"></span>
+          <span id="streak-count">0</span>
+        </div>
+
+        <button type="button" class="icon-btn" id="colors-btn" title="Scale degree colors & shortcuts">
+          <span>Colors</span>
+        </button>
+
+        <button type="button" class="icon-btn" id="theme-btn" title="Toggle light/dark studio mode" aria-label="Toggle theme">
+          <span id="theme-icon">◐</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- 7-Level Progression Rail -->
+    <nav class="level-rail" id="level-rail" aria-label="Training levels"></nav>
+
+    <!-- Main Practice Stage -->
+    <main class="stage-card" id="stage-card">
+      <!-- Context Header -->
+      <div class="stage-head">
+        <div class="stage-meta">
+          <div class="stage-kicker-row">
+            <span class="level-badge" id="level-badge">Level 1</span>
+            <span class="mode-badge" id="mode-badge">Major</span>
+            <span class="key-badge" id="key-badge">Random key</span>
+          </div>
+          <h1 class="stage-title" id="stage-title">Find Home (1)</h1>
+          <p class="stage-subtitle" id="stage-subtitle"></p>
+        </div>
+
+        <div class="melody-header-right">
+          <button type="button" class="ghost-pill hidden" id="title-visibility-btn" title="Toggle seeing the familiar song title before listening so you can audiate it in your head">
+            Blind
+          </button>
+          <div class="melody-tag" id="melody-tag"></div>
+        </div>
+      </div>
+
+      <!-- Phase Banner (used in Level 6: Root First -> Transcribe) -->
+      <div class="phase-bar hidden" id="phase-bar">
+        <div class="phase-step" id="phase-step-1">
+          <span class="phase-num">1</span>
+          <span>Find the Root (1)</span>
+        </div>
+        <span class="phase-sep" aria-hidden="true">→</span>
+        <div class="phase-step" id="phase-step-2">
+          <span class="phase-num">2</span>
+          <span>Transcribe Degrees</span>
+        </div>
+      </div>
+
+      <!-- Audio Transport Strip -->
+      <div class="transport">
+        <button type="button" class="btn-primary play-btn" id="play-btn">
+          <span class="play-icon" id="play-icon">▶</span>
+          <span id="play-label">Play Melody</span>
+          <kbd>Space</kbd>
+        </button>
+
+        <div class="transport-secondary">
+          <button type="button" class="ctrl-pill" id="loop-btn" title="Loop melody continuously (L)">
+            <span class="ctrl-icon">↻</span>
+            <span>Loop</span>
+          </button>
+
+          <button type="button" class="ctrl-pill" id="drone-btn" title="Toggle continuous tonic drone (D)">
+            <span class="drone-dot" id="drone-dot"></span>
+            <span id="drone-label">Drone</span>
+          </button>
+
+          <button type="button" class="ctrl-pill" id="tonic-btn" title="Play tonic home reference (T)">
+            <span>Hear 1</span>
+          </button>
+
+          <button type="button" class="ctrl-pill" id="speed-btn" title="Cycle playback tempo">
+            <span id="speed-label">1.0×</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Visual Pitch / Contour Canvas -->
+      <div class="contour-frame" id="contour-frame" aria-hidden="true">
+        <svg class="contour-svg" id="contour-svg" viewBox="0 0 640 108" preserveAspectRatio="none"></svg>
+        <div class="contour-caption" id="contour-caption"></div>
+      </div>
+
+      <!-- Interactive Note Slots -->
+      <div class="slots-container" id="slots-container" role="group" aria-label="Melody notes"></div>
+
+      <!-- Live Resolution Status Toast -->
+      <div class="resolution-strip hidden" id="resolution-strip"></div>
+
+      <!-- Adaptive Input Area -->
+      <section class="input-zone" id="input-zone">
+        <!-- Level 1 & Level 6 Phase 1: Tap note slots hint -->
+        <div class="tap-prompt hidden" id="tap-prompt">
+          <p id="tap-prompt-text">Tap every note above that lands on <strong>1 (Home)</strong>.</p>
+          <span class="inline-feedback hidden" id="root-try-feedback"></span>
+        </div>
+
+        <!-- Level 2: Contour Pad -->
+        <div class="contour-pad hidden" id="contour-pad">
+          <button type="button" class="pad-key contour-key" data-dir="up">
+            <span class="pad-symbol">↑</span>
+            <span class="pad-sub">Up</span>
+            <kbd>↑</kbd>
+          </button>
+          <button type="button" class="pad-key contour-key" data-dir="same">
+            <span class="pad-symbol">→</span>
+            <span class="pad-sub">Same</span>
+            <kbd>→</kbd>
+          </button>
+          <button type="button" class="pad-key contour-key" data-dir="down">
+            <span class="pad-symbol">↓</span>
+            <span class="pad-sub">Down</span>
+            <kbd>↓</kbd>
+          </button>
+        </div>
+
+        <!-- Levels 3-7: Scale Degree Pad -->
+        <div class="degree-pad hidden" id="degree-pad" role="group" aria-label="Scale degrees"></div>
+
+        <!-- Action Row -->
+        <div class="action-row" id="action-row">
+          <div class="action-left">
+            <button type="button" class="btn-subtle" id="undo-btn" title="Undo last entry (Backspace)">
+              ⌫ Undo
+            </button>
+            <button type="button" class="btn-subtle" id="clear-btn" title="Clear all entries">
+              Clear
+            </button>
+            <button type="button" class="btn-subtle" id="skip-btn" title="Load a different melody">
+              Skip
+            </button>
+          </div>
+
+          <button type="button" class="btn-primary check-btn" id="check-btn">
+            <span id="check-label">Check</span>
+            <kbd>Enter</kbd>
+          </button>
+        </div>
+      </section>
+
+      <!-- Post-Check Feedback & Insight Panel -->
+      <section class="feedback-panel hidden" id="feedback-panel" aria-live="polite">
+        <div class="feedback-top">
+          <div class="feedback-score-wrap">
+            <span class="feedback-badge" id="feedback-badge">Perfect</span>
+            <span class="feedback-detail" id="feedback-detail"></span>
+          </div>
+          <div class="feedback-actions">
+            <button type="button" class="btn-subtle hidden" id="resolve-missed-btn">
+              Resolve Missed → 1
+            </button>
+            <button type="button" class="btn-primary" id="next-btn">
+              <span>Next Melody →</span>
+              <kbd>Enter</kbd>
+            </button>
+          </div>
+        </div>
+
+        <div class="feedback-insight" id="feedback-insight"></div>
+
+        <div class="level-up-banner hidden" id="level-up-banner">
+          <span id="level-up-text">Level mastered — ready for the next stage.</span>
+          <button type="button" class="btn-subtle" id="level-up-btn">Advance →</button>
+        </div>
+      </section>
+    </main>
+
+    <!-- Quiet Footer Tip & Shortcuts -->
+    <footer class="stage-footer">
+      <p class="pedagogy-tip" id="pedagogy-tip"></p>
+      <div class="footer-right">
+        <span class="shortcut-hint">Space: Play · 1–7: Degrees · D: Drone · L: Loop · Enter: Check</span>
+        <button type="button" class="link-btn" id="key-lock-btn" title="Switch between random key every round (true relative pitch) or locked key">
+          New key each round
+        </button>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Degree Colors Study Drawer / Modal -->
+  <div class="modal-backdrop hidden" id="colors-modal" role="dialog" aria-modal="true" aria-labelledby="colors-modal-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <h2 id="colors-modal-title">Scale Degree Colors</h2>
+          <p class="modal-sub">Audition how each degree feels and resolves back to 1 (Home).</p>
+        </div>
+        <button type="button" class="icon-btn" id="colors-close-btn" aria-label="Close">✕</button>
+      </div>
+
+      <div class="modal-mode-row">
+        <div class="segmented" role="group" aria-label="Reference mode">
+          <button type="button" class="seg-btn active" data-ref-mode="major">Major</button>
+          <button type="button" class="seg-btn" data-ref-mode="minor">Natural Minor</button>
+        </div>
+        <button type="button" class="ctrl-pill" id="modal-drone-btn">
+          <span class="drone-dot" id="modal-drone-dot"></span>
+          <span>Drone Reference</span>
+        </button>
+      </div>
+
+      <div class="color-list" id="color-list"></div>
+
+      <div class="modal-footer">
+        <button type="button" class="link-btn danger-link" id="reset-progress-btn">Reset all progress</button>
+        <span class="modal-note">Tip: Close your eyes and hum 1 before clicking Resolve.</span>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>
