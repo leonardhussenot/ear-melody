@@ -16,6 +16,7 @@ A minimalist, zero-dependency web app for training **functional relative pitch**
 - **Comparative Post-Check Listening**: Side-by-side **Hear Yours** vs **Hear Actual** playback, clickable pitch-contour dots, and step-by-step **Resolve → `1`** feedback.
 - **Audiation & Key Control**: Toggle `Title: Hidden` / `Title: Shown` on familiar tunes to audiate before listening, and lock or randomize the key per round.
 - **Interactive Degree Guide**: Audition any scale degree over a reference drone, inspect your focus areas, and use `1–7` keyboard shortcuts.
+- **Two-Layer Progress Monitor (`P`)**: Track clean-round milestones directly on the stage card, or open the Progress dashboard for KPIs, a 20-round accuracy trend, a Major/Minor scale-degree ear profile, and 8-level mastery navigation.
 - **Warm Web Audio Engine**: Felt-piano synthesis, breathing tonic drone, loop mode, and tempo control (`0.75×`, `1.0×`, `1.2×`).
 
 ## Local Development

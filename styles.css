@@ -206,6 +206,13 @@ kbd {
   font-size: 0.78rem;
   font-weight: 600;
   color: var(--text-muted);
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+}
+
+.streak-pill:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+  background: var(--surface-muted);
 }
 
 .streak-label {
@@ -512,6 +519,79 @@ kbd {
   border-radius: 999px;
   background: var(--surface-muted);
   border: 1px solid var(--border);
+}
+
+/* Active-Level Milestone Strip (Layer 1 Progress Monitor) */
+.level-progress-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 13px;
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+}
+
+.level-progress-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.milestone-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.milestone-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1.5px solid var(--border-strong);
+  background: transparent;
+  transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
+}
+
+.milestone-dot.filled {
+  background: var(--accent-fill);
+  border-color: var(--accent);
+}
+
+.level-progress-strip.mastered .milestone-dot.filled {
+  background: var(--sage);
+  border-color: var(--sage);
+}
+
+.level-progress-text {
+  font-size: 0.77rem;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.level-progress-strip.mastered .level-progress-text {
+  color: var(--sage);
+  font-weight: 600;
+}
+
+.level-progress-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.level-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent-fill);
+  transition: width 0.35s ease, background-color 0.2s ease;
+}
+
+.level-progress-strip.mastered .level-progress-fill {
+  background: var(--sage);
 }
 
 /* Phase Bar (Level 6) */
@@ -1160,8 +1240,10 @@ kbd {
   color: var(--text);
 }
 
-.danger-link:hover {
+.danger-link:hover,
+.danger-link[data-armed="true"] {
   color: var(--terra);
+  font-weight: 600;
 }
 
 /* Colors Modal */
@@ -1180,6 +1262,8 @@ kbd {
 .modal-card {
   width: 100%;
   max-width: 520px;
+  max-height: 90vh;
+  overflow-y: auto;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
@@ -1188,6 +1272,10 @@ kbd {
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+
+.modal-card-wide {
+  max-width: 640px;
 }
 
 .modal-head {
@@ -1322,6 +1410,283 @@ kbd {
   color: var(--text-faint);
 }
 
+/* Progress Monitor Modal (Layer 2) */
+.progress-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.kpi-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.kpi-label {
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-faint);
+}
+
+.kpi-value {
+  font-family: var(--font-mono);
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.2;
+}
+
+.kpi-sub {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.progress-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.progress-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.progress-section-title {
+  margin: 0;
+  font-size: 0.84rem;
+  font-weight: 650;
+  color: var(--text);
+}
+
+.progress-section-meta {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+.progress-section-note {
+  margin: 0;
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+/* Sparkline */
+.sparkline-wrap {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  height: 64px;
+  padding: 10px 10px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.sparkline-empty {
+  width: 100%;
+  text-align: center;
+  align-self: center;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.spark-bar {
+  flex: 1;
+  max-width: 24px;
+  min-width: 6px;
+  border-radius: 3px 3px 1px 1px;
+  background: var(--accent-fill);
+  transition: height 0.2s ease, opacity 0.15s ease;
+}
+
+.spark-bar.perfect {
+  background: var(--sage);
+}
+
+.spark-bar.partial {
+  background: var(--accent-fill);
+}
+
+.spark-bar.missed {
+  background: var(--terra);
+}
+
+/* Scale-Degree Ear Profile */
+.degree-profile-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.degree-prof-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 4px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.degree-prof-col.is-focus {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+.degree-prof-bar-wrap {
+  width: 100%;
+  max-width: 22px;
+  height: 44px;
+  border-radius: 4px;
+  background: var(--surface-muted);
+  display: flex;
+  align-items: flex-end;
+  overflow: hidden;
+}
+
+.degree-prof-bar-fill {
+  width: 100%;
+  border-radius: 4px 4px 0 0;
+  background: var(--sage);
+  transition: height 0.25s ease;
+}
+
+.degree-prof-col.is-focus .degree-prof-bar-fill {
+  background: var(--accent-fill);
+}
+
+.degree-prof-col.is-unseen .degree-prof-bar-fill {
+  background: var(--border-strong);
+}
+
+.degree-prof-label {
+  font-family: var(--font-mono);
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.degree-prof-pct {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.degree-prof-col.is-focus .degree-prof-pct {
+  color: var(--accent);
+}
+
+.degree-prof-seen {
+  font-size: 0.66rem;
+  color: var(--text-faint);
+}
+
+/* 8-Level Breakdown */
+.progress-level-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.progress-level-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 34px 1fr auto 74px;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  min-height: 40px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  text-align: left;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.progress-level-row:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-muted);
+}
+
+.progress-level-row.active {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+.progress-lvl-num {
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.progress-level-row.active .progress-lvl-num {
+  color: var(--accent);
+}
+
+.progress-lvl-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.progress-lvl-name {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.progress-lvl-bar {
+  height: 3px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  overflow: hidden;
+}
+
+.progress-lvl-fill {
+  height: 100%;
+  background: var(--accent-fill);
+}
+
+.progress-level-row.mastered .progress-lvl-fill {
+  background: var(--sage);
+}
+
+.progress-lvl-clean {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.progress-lvl-status {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-align: right;
+  color: var(--text-muted);
+}
+
+.progress-level-row.mastered .progress-lvl-status {
+  color: var(--sage);
+}
+
 /* Responsive */
 @media (max-width: 720px) {
   .app-shell {
@@ -1347,7 +1712,8 @@ kbd {
   .icon-btn,
   .seg-btn,
   .btn-subtle,
-  .ghost-pill {
+  .ghost-pill,
+  .streak-pill {
     min-height: 44px;
   }
   .degree-pad {
@@ -1374,5 +1740,19 @@ kbd {
   }
   .shortcut-hint {
     display: none;
+  }
+  .modal-card {
+    padding: 18px 16px;
+  }
+  .progress-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .degree-profile-grid {
+    gap: 4px;
+  }
+  .progress-level-row {
+    grid-template-columns: 30px 1fr auto 64px;
+    gap: 8px;
+    padding: 8px;
   }
 }

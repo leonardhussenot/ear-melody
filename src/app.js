@@ -4,6 +4,7 @@ import { LEVELS, getLevelById } from './levels.js';
 import {
   createEmptyProgress,
   getLevelMastery,
+  getProgressOverview,
   getWeakestDegreesSummary,
   isLevelMastered,
   loadProgress,
@@ -57,11 +58,15 @@ class TonicApp {
     this.lastResult = null;
     this.newlyMasteredLevelId = null;
 
-    // Study modal state
+    // Study & progress modal state
     this.modalOpen = false;
     this.modalMode = 'major';
     this.modalTonicMidi = 60;
     this.modalDroneOn = false;
+    this.progressModalOpen = false;
+    this.progressMode = 'major';
+    this.resetArmed = false;
+    this.resetArmTimer = null;
     this.lastFocusedBeforeModal = null;
 
     this.cacheDom();
@@ -104,6 +109,7 @@ class TonicApp {
       sourceBtns: Array.from(document.querySelectorAll('[data-source]')),
       streakPill: document.getElementById('streak-pill'),
       streakCount: document.getElementById('streak-count'),
+      progressBtn: document.getElementById('progress-btn'),
       colorsBtn: document.getElementById('colors-btn'),
       themeBtn: document.getElementById('theme-btn'),
       themeIcon: document.getElementById('theme-icon'),
@@ -119,6 +125,11 @@ class TonicApp {
       stageSubtitle: document.getElementById('stage-subtitle'),
       titleVisBtn: document.getElementById('title-visibility-btn'),
       melodyTag: document.getElementById('melody-tag'),
+
+      levelProgressStrip: document.getElementById('level-progress-strip'),
+      milestoneDots: document.getElementById('milestone-dots'),
+      levelProgressText: document.getElementById('level-progress-text'),
+      levelProgressFill: document.getElementById('level-progress-fill'),
 
       phaseBar: document.getElementById('phase-bar'),
       phaseStep1: document.getElementById('phase-step-1'),
@@ -173,7 +184,7 @@ class TonicApp {
       pedagogyTip: document.getElementById('pedagogy-tip'),
       shortcutHint: document.getElementById('shortcut-hint'),
 
-      // Modal
+      // Degree Guide Modal
       colorsModal: document.getElementById('colors-modal'),
       colorsCloseBtn: document.getElementById('colors-close-btn'),
       refModeBtns: Array.from(document.querySelectorAll('[data-ref-mode]')),
@@ -181,7 +192,24 @@ class TonicApp {
       modalDroneBtn: document.getElementById('modal-drone-btn'),
       modalFocusBanner: document.getElementById('modal-focus-banner'),
       colorList: document.getElementById('color-list'),
-      resetProgressBtn: document.getElementById('reset-progress-btn'),
+
+      // Progress Monitor Modal
+      progressModal: document.getElementById('progress-modal'),
+      progressCloseBtn: document.getElementById('progress-close-btn'),
+      progressModeBtns: Array.from(document.querySelectorAll('[data-progress-mode]')),
+      kpiMelodiesVal: document.getElementById('kpi-melodies-val'),
+      kpiMelodiesSub: document.getElementById('kpi-melodies-sub'),
+      kpiAccuracyVal: document.getElementById('kpi-accuracy-val'),
+      kpiAccuracySub: document.getElementById('kpi-accuracy-sub'),
+      kpiStreakVal: document.getElementById('kpi-streak-val'),
+      kpiStreakSub: document.getElementById('kpi-streak-sub'),
+      kpiMasteredVal: document.getElementById('kpi-mastered-val'),
+      kpiMasteredSub: document.getElementById('kpi-mastered-sub'),
+      progressTrendMeta: document.getElementById('progress-trend-meta'),
+      progressSparkline: document.getElementById('progress-sparkline'),
+      progressDegreeGrid: document.getElementById('progress-degree-grid'),
+      progressLevelList: document.getElementById('progress-level-list'),
+      progressResetBtn: document.getElementById('progress-reset-btn'),
     };
   }
 
@@ -290,17 +318,21 @@ class TonicApp {
       }
       this.renderColorsModal();
     });
-    this.el.resetProgressBtn.addEventListener('click', () => {
-      const theme = this.progress.settings.theme;
-      this.progress = createEmptyProgress();
-      this.progress.settings.theme = theme;
-      saveProgress(this.progress);
-      this.level = getLevelById(1);
-      this.renderLevelRail();
-      this.syncTopControls();
-      this.closeColorsModal();
-      this.loadNewMelody({ autoplay: false });
+
+    // Progress Monitor modal
+    this.el.progressBtn.addEventListener('click', () => this.openProgressModal());
+    this.el.streakPill.addEventListener('click', () => this.openProgressModal());
+    this.el.progressCloseBtn.addEventListener('click', () => this.closeProgressModal());
+    this.el.progressModal.addEventListener('click', (e) => {
+      if (e.target === this.el.progressModal) this.closeProgressModal();
     });
+    this.el.progressModeBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.progressMode = btn.dataset.progressMode;
+        this.renderProgressModal();
+      });
+    });
+    this.el.progressResetBtn.addEventListener('click', () => this.handleTwoStepReset());
 
     // Global keyboard shortcuts
     window.addEventListener('keydown', (e) => this.handleKeyDown(e));
@@ -321,7 +353,10 @@ class TonicApp {
     });
     this.el.streakCount.textContent = String(this.progress.streak);
     this.el.streakPill.classList.toggle('hot', this.progress.streak >= 3);
-    this.el.streakPill.setAttribute('aria-label', `Clean consecutive rounds: ${this.progress.streak}`);
+    this.el.streakPill.setAttribute(
+      'aria-label',
+      `Clean consecutive rounds: ${this.progress.streak}. Open Progress Monitor`
+    );
     this.el.speedLabel.textContent = SPEED_LABELS[speed] || `${speed}×`;
     this.el.loopBtn.classList.toggle('active', loop);
     this.el.loopBtn.setAttribute('aria-pressed', String(loop));
@@ -427,6 +462,7 @@ class TonicApp {
     this.el.inputZone.classList.remove('hidden');
 
     this.renderHeader();
+    this.renderLevelProgressStrip();
     this.renderPhaseBar();
     this.renderTransport();
     this.renderDegreePad();
@@ -1472,8 +1508,12 @@ class TonicApp {
 
     const accuracy = totalCount > 0 ? correctCount / totalCount : 1;
     const wasMastered = isLevelMastered(this.progress, this.level.id);
+    const melodyTitle = this.melody.isFamiliar ? this.melody.title : 'Fresh phrase';
+    const finalDetails = roundDetails
+      ? { ...roundDetails, title: melodyTitle }
+      : { mode: this.melody.mode, title: melodyTitle };
 
-    this.progress = recordRoundResult(this.progress, this.level.id, accuracy, roundDetails);
+    this.progress = recordRoundResult(this.progress, this.level.id, accuracy, finalDetails);
     saveProgress(this.progress);
 
     const nowMastered = isLevelMastered(this.progress, this.level.id);
@@ -1493,6 +1533,7 @@ class TonicApp {
     this.el.feedbackPanel.classList.remove('hidden');
 
     this.renderHeader();
+    this.renderLevelProgressStrip();
     this.renderPhaseBar();
     this.renderTransport();
     this.renderSlots();
@@ -1597,10 +1638,190 @@ class TonicApp {
   }
 
   // =========================================================================
+  // Active-Level Milestone Strip & Progress Monitor Modal
+  // =========================================================================
+
+  renderLevelProgressStrip() {
+    if (!this.el.levelProgressStrip) return;
+    const overview = getProgressOverview(this.progress);
+    const row = overview.levelRows.find((r) => r.id === this.level.id) || overview.levelRows[0];
+    const filledCount = Math.min(row.perfect, row.goal);
+
+    this.el.levelProgressStrip.classList.toggle('mastered', row.mastered);
+    this.el.milestoneDots.innerHTML = '';
+    for (let i = 0; i < row.goal; i++) {
+      const dot = document.createElement('span');
+      dot.className = `milestone-dot${i < filledCount ? ' filled' : ''}`;
+      this.el.milestoneDots.appendChild(dot);
+    }
+
+    if (row.mastered) {
+      this.el.levelProgressText.textContent = row.recentAccuracy !== null
+        ? `Mastered ✓ · ${row.recentAccuracy}% recent accuracy`
+        : 'Mastered ✓';
+    } else if (row.attempts === 0) {
+      this.el.levelProgressText.textContent = `0 / ${row.goal} clean rounds to master Level ${row.id}`;
+    } else {
+      const accSuffix = row.recentAccuracy !== null ? ` · ${row.recentAccuracy}% recent accuracy` : '';
+      this.el.levelProgressText.textContent = `${filledCount} / ${row.goal} clean rounds${accSuffix}`;
+    }
+
+    this.el.levelProgressFill.style.width = `${row.mastery}%`;
+  }
+
+  openProgressModal() {
+    if (this.modalOpen) this.closeColorsModal();
+    this.audio.stopMelody();
+    this.playingIndex = -1;
+    this.playingPass = null;
+    this.lastFocusedBeforeModal = document.activeElement;
+    this.progressModalOpen = true;
+    this.progressMode = this.level.mode || 'major';
+    this.disarmReset();
+    this.el.progressModal.classList.remove('hidden');
+    this.renderProgressModal();
+    this.el.progressCloseBtn.focus();
+  }
+
+  closeProgressModal() {
+    this.progressModalOpen = false;
+    this.disarmReset();
+    this.el.progressModal.classList.add('hidden');
+    this.renderTransport();
+    if (this.lastFocusedBeforeModal && typeof this.lastFocusedBeforeModal.focus === 'function') {
+      this.lastFocusedBeforeModal.focus();
+    }
+    this.lastFocusedBeforeModal = null;
+  }
+
+  disarmReset() {
+    if (this.resetArmTimer) {
+      clearTimeout(this.resetArmTimer);
+      this.resetArmTimer = null;
+    }
+    this.resetArmed = false;
+    if (this.el.progressResetBtn) {
+      this.el.progressResetBtn.textContent = 'Reset progress';
+      this.el.progressResetBtn.removeAttribute('data-armed');
+    }
+  }
+
+  handleTwoStepReset() {
+    if (!this.resetArmed) {
+      this.resetArmed = true;
+      this.el.progressResetBtn.textContent = 'Confirm reset? (click again)';
+      this.el.progressResetBtn.setAttribute('data-armed', 'true');
+      this.resetArmTimer = setTimeout(() => this.disarmReset(), 4000);
+      return;
+    }
+
+    const theme = this.progress.settings.theme;
+    this.progress = createEmptyProgress();
+    this.progress.settings.theme = theme;
+    saveProgress(this.progress);
+    this.level = getLevelById(1);
+    this.renderLevelRail();
+    this.syncTopControls();
+    this.closeProgressModal();
+    this.loadNewMelody({ autoplay: false });
+  }
+
+  renderProgressModal() {
+    const overview = getProgressOverview(this.progress);
+
+    // 4 KPI Summary Tiles
+    this.el.kpiMelodiesVal.textContent = String(overview.totalCompleted);
+    this.el.kpiMelodiesSub.textContent = `Today: ${overview.todayCount}`;
+
+    this.el.kpiAccuracyVal.textContent = overview.overallAccuracy !== null ? `${overview.overallAccuracy}%` : '—';
+    this.el.kpiAccuracySub.textContent = overview.recentHistory.length > 0
+      ? `Last ${overview.recentHistory.length} rounds`
+      : 'No rounds yet';
+
+    this.el.kpiStreakVal.textContent = String(overview.streak);
+    this.el.kpiStreakSub.textContent = `Best: ${overview.bestStreak}`;
+
+    this.el.kpiMasteredVal.textContent = `${overview.masteredCount} / ${overview.totalLevels}`;
+    this.el.kpiMasteredSub.textContent = `Active: L${this.level.id}`;
+
+    // Recent 20-Round Accuracy Sparkline
+    this.el.progressTrendMeta.textContent = `Last ${overview.recentHistory.length} rounds`;
+    this.el.progressSparkline.innerHTML = '';
+    if (overview.recentHistory.length === 0) {
+      this.el.progressSparkline.innerHTML = '<div class="sparkline-empty">Complete your first round to see your accuracy trend.</div>';
+    } else {
+      for (const item of overview.recentHistory) {
+        const pct = Math.round((item.accuracy || 0) * 100);
+        const cls = item.accuracy >= 0.999 ? 'perfect' : item.accuracy >= 0.6 ? 'partial' : 'missed';
+        const bar = document.createElement('div');
+        bar.className = `spark-bar ${cls}`;
+        bar.style.height = `${Math.max(12, pct)}%`;
+        bar.title = `L${item.levelId}${item.title ? ` · ${item.title}` : ''} — ${pct}%`;
+        bar.setAttribute('aria-label', bar.title);
+        this.el.progressSparkline.appendChild(bar);
+      }
+    }
+
+    // Scale-Degree Ear Profile
+    this.el.progressModeBtns.forEach((btn) => {
+      const active = btn.dataset.progressMode === this.progressMode;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+
+    const labels = DEGREE_LABELS[this.progressMode];
+    const profile = overview.degreeProfile[this.progressMode];
+    this.el.progressDegreeGrid.innerHTML = '';
+
+    for (const item of profile) {
+      const col = document.createElement('div');
+      const unseen = item.seen === 0;
+      col.className = `degree-prof-col${item.isFocus ? ' is-focus' : ''}${unseen ? ' is-unseen' : ''}`;
+      const barPct = item.accuracyPct !== null ? Math.max(8, item.accuracyPct) : 10;
+      col.title = unseen
+        ? `${labels[item.degree]}: not yet tested`
+        : `${labels[item.degree]}: ${item.accuracyPct}% across ${item.seen} notes${item.isFocus ? ' (adaptive focus)' : ''}`;
+      col.innerHTML = `
+        <div class="degree-prof-bar-wrap" aria-hidden="true">
+          <div class="degree-prof-bar-fill" style="height:${barPct}%"></div>
+        </div>
+        <span class="degree-prof-label">${labels[item.degree]}</span>
+        <span class="degree-prof-pct">${item.accuracyPct !== null ? `${item.accuracyPct}%` : '—'}</span>
+        <span class="degree-prof-seen">${unseen ? 'unseen' : `${item.seen}×`}</span>
+      `;
+      this.el.progressDegreeGrid.appendChild(col);
+    }
+
+    // 8-Level Mastery Breakdown
+    this.el.progressLevelList.innerHTML = '';
+    for (const row of overview.levelRows) {
+      const isActive = row.id === this.level.id;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `progress-level-row${isActive ? ' active' : ''}${row.mastered ? ' mastered' : ''}`;
+      btn.innerHTML = `
+        <span class="progress-lvl-num">L${row.id}</span>
+        <span class="progress-lvl-info">
+          <span class="progress-lvl-name">${row.shortName}</span>
+          <span class="progress-lvl-bar"><span class="progress-lvl-fill" style="width:${row.mastery}%"></span></span>
+        </span>
+        <span class="progress-lvl-clean">${Math.min(row.perfect, row.goal)}/${row.goal} clean</span>
+        <span class="progress-lvl-status">${row.mastered ? 'Mastered ✓' : `${row.mastery}%`}</span>
+      `;
+      btn.addEventListener('click', () => {
+        this.closeProgressModal();
+        this.selectLevel(row.id);
+      });
+      this.el.progressLevelList.appendChild(btn);
+    }
+  }
+
+  // =========================================================================
   // Degree Guide Reference Modal
   // =========================================================================
 
   openColorsModal() {
+    if (this.progressModalOpen) this.closeProgressModal();
     this.audio.stopMelody();
     this.playingIndex = -1;
     this.playingPass = null;
@@ -1629,9 +1850,9 @@ class TonicApp {
     this.lastFocusedBeforeModal = null;
   }
 
-  getModalFocusableElements() {
+  getModalFocusableElements(modalEl = this.el.colorsModal) {
     return Array.from(
-      this.el.colorsModal.querySelectorAll(
+      modalEl.querySelectorAll(
         'button:not(:disabled), [href], input:not(:disabled), [tabindex]:not([tabindex="-1"])'
       )
     );
@@ -1706,7 +1927,9 @@ class TonicApp {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
 
     if (e.key === 'Escape') {
-      if (this.modalOpen) {
+      if (this.progressModalOpen) {
+        this.closeProgressModal();
+      } else if (this.modalOpen) {
         this.closeColorsModal();
       } else if (this.audio.isPlaying) {
         this.togglePlay();
@@ -1714,9 +1937,26 @@ class TonicApp {
       return;
     }
 
+    if (this.progressModalOpen) {
+      if (e.key === 'Tab') {
+        const focusables = this.getModalFocusableElements(this.el.progressModal);
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+      return;
+    }
+
     if (this.modalOpen) {
       if (e.key === 'Tab') {
-        const focusables = this.getModalFocusableElements();
+        const focusables = this.getModalFocusableElements(this.el.colorsModal);
         if (focusables.length === 0) return;
         const first = focusables[0];
         const last = focusables[focusables.length - 1];
@@ -1775,6 +2015,11 @@ class TonicApp {
     if (key === 'g') {
       e.preventDefault();
       this.openColorsModal();
+      return;
+    }
+    if (key === 'p') {
+      e.preventDefault();
+      this.openProgressModal();
       return;
     }
 

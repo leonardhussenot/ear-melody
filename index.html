@@ -23,13 +23,17 @@
           <button type="button" class="seg-btn" data-source="fresh" aria-pressed="false" title="Newly generated musical phrases">Fresh</button>
         </div>
 
-        <div class="streak-pill" id="streak-pill" title="Clean consecutive melodies" aria-label="Clean consecutive rounds: 0">
+        <button type="button" class="streak-pill" id="streak-pill" title="Clean consecutive melodies — click to open Progress Monitor" aria-label="Clean consecutive rounds: 0. Open Progress Monitor">
           <span class="streak-dot" aria-hidden="true"></span>
           <span class="streak-label">Streak</span>
           <span id="streak-count">0</span>
-        </div>
+        </button>
 
-        <button type="button" class="icon-btn" id="colors-btn" title="Scale degree guide, colors &amp; keyboard shortcuts">
+        <button type="button" class="icon-btn" id="progress-btn" title="Practice progress, accuracy trend &amp; ear profile (P)">
+          <span>Progress</span>
+        </button>
+
+        <button type="button" class="icon-btn" id="colors-btn" title="Scale degree guide, colors &amp; keyboard shortcuts (G)">
           <span>Degree Guide</span>
         </button>
 
@@ -70,6 +74,17 @@
             Title: Hidden
           </button>
           <div class="melody-tag" id="melody-tag"></div>
+        </div>
+      </div>
+
+      <!-- Active-Level Milestone Strip (Layer 1 Progress Monitor) -->
+      <div class="level-progress-strip" id="level-progress-strip" aria-label="Current level progress">
+        <div class="level-progress-meta">
+          <div class="milestone-dots" id="milestone-dots" aria-hidden="true"></div>
+          <span class="level-progress-text" id="level-progress-text">0 / 5 clean rounds to master Level 1</span>
+        </div>
+        <div class="level-progress-track" aria-hidden="true">
+          <div class="level-progress-fill" id="level-progress-fill" style="width: 0%"></div>
         </div>
       </div>
 
@@ -260,8 +275,80 @@
       <div class="color-list" id="color-list"></div>
 
       <div class="modal-footer">
-        <button type="button" class="link-btn danger-link" id="reset-progress-btn">Reset all progress</button>
         <span class="modal-note">Tip: Press 1–7 to audition, or hum 1 before Resolve.</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Progress Monitor Modal (Layer 2) -->
+  <div class="modal-backdrop hidden" id="progress-modal" role="dialog" aria-modal="true" aria-labelledby="progress-modal-title">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-head">
+        <div>
+          <h2 id="progress-modal-title">Progress Monitor</h2>
+          <p class="modal-sub">Track clean mastery, recent accuracy, and your scale-degree ear profile.</p>
+        </div>
+        <button type="button" class="icon-btn" id="progress-close-btn" aria-label="Close Progress Monitor">✕</button>
+      </div>
+
+      <!-- 4 KPI Summary Tiles -->
+      <div class="progress-kpi-grid">
+        <div class="kpi-tile">
+          <span class="kpi-label">Melodies</span>
+          <span class="kpi-value" id="kpi-melodies-val">0</span>
+          <span class="kpi-sub" id="kpi-melodies-sub">Today: 0</span>
+        </div>
+        <div class="kpi-tile">
+          <span class="kpi-label">Recent Accuracy</span>
+          <span class="kpi-value" id="kpi-accuracy-val">—</span>
+          <span class="kpi-sub" id="kpi-accuracy-sub">No rounds yet</span>
+        </div>
+        <div class="kpi-tile">
+          <span class="kpi-label">Clean Streak</span>
+          <span class="kpi-value" id="kpi-streak-val">0</span>
+          <span class="kpi-sub" id="kpi-streak-sub">Best: 0</span>
+        </div>
+        <div class="kpi-tile">
+          <span class="kpi-label">Levels Mastered</span>
+          <span class="kpi-value" id="kpi-mastered-val">0 / 8</span>
+          <span class="kpi-sub" id="kpi-mastered-sub">Active: L1</span>
+        </div>
+      </div>
+
+      <!-- Recent 20-Round Accuracy Trend -->
+      <section class="progress-section" aria-label="Recent accuracy trend">
+        <div class="progress-section-head">
+          <h3 class="progress-section-title">Recent 20-Round Trend</h3>
+          <span class="progress-section-meta" id="progress-trend-meta">Last 0 rounds</span>
+        </div>
+        <div class="sparkline-wrap" id="progress-sparkline"></div>
+      </section>
+
+      <!-- Scale-Degree Ear Profile -->
+      <section class="progress-section" aria-label="Scale-degree ear profile">
+        <div class="progress-section-head">
+          <h3 class="progress-section-title">Scale-Degree Ear Profile</h3>
+          <div class="segmented" role="group" aria-label="Ear profile mode">
+            <button type="button" class="seg-btn active" data-progress-mode="major" aria-pressed="true">Major</button>
+            <button type="button" class="seg-btn" data-progress-mode="minor" aria-pressed="false">Natural Minor</button>
+          </div>
+        </div>
+        <div class="degree-profile-grid" id="progress-degree-grid"></div>
+        <p class="progress-section-note">Fresh and Mixed modes softly practice your weakest degrees while keeping natural phrasing.</p>
+      </section>
+
+      <!-- 8-Level Mastery Breakdown -->
+      <section class="progress-section" aria-label="8-level mastery breakdown">
+        <div class="progress-section-head">
+          <h3 class="progress-section-title">8-Level Mastery</h3>
+          <span class="progress-section-meta">Click any level to jump in</span>
+        </div>
+        <div class="progress-level-list" id="progress-level-list"></div>
+      </section>
+
+      <div class="modal-footer">
+        <button type="button" class="link-btn danger-link" id="progress-reset-btn">Reset progress</button>
+        <span class="modal-note">Stored locally in your browser · Shortcut: P</span>
       </div>
     </div>
   </div>

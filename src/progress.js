@@ -1,6 +1,7 @@
 import { LEVELS, getLevelById } from './levels.js';
 
 const STORAGE_KEY = 'ear-melody-progress-v1';
+const MAX_HISTORY = 40;
 
 function createEmptyDegreeMap() {
   const map = {};
@@ -24,7 +25,7 @@ function mergeDegreeMap(baseMap, savedMap) {
 /**
  * Default persisted progress structure.
  * Tracks rolling accuracy, clean completions (100% rounds), streak, settings,
- * and per-mode scale-degree miss statistics for adaptive spaced practice.
+ * per-mode scale-degree miss statistics, and recent round history.
  */
 export function createEmptyProgress() {
   const levels = {};
@@ -42,7 +43,7 @@ export function createEmptyProgress() {
     totalCompleted: 0,
     settings: {
       source: 'mixed', // 'familiar' | 'fresh' | 'mixed'
-      showFamiliarTitle: false, // false = Blind, true = Audiate by Title
+      showFamiliarTitle: false, // false = Hidden, true = Shown
       speed: 1.0, // 0.75 | 1.0 | 1.2
       loop: false,
       theme: 'light', // 'light' | 'dark'
@@ -53,6 +54,7 @@ export function createEmptyProgress() {
       major: createEmptyDegreeMap(),
       minor: createEmptyDegreeMap(),
     },
+    history: [],
   };
 }
 
@@ -78,6 +80,7 @@ export function loadProgress(storage = typeof localStorage !== 'undefined' ? loc
         major: mergeDegreeMap(base.degreeStats.major, parsed.degreeStats?.major),
         minor: mergeDegreeMap(base.degreeStats.minor, parsed.degreeStats?.minor),
       },
+      history: Array.isArray(parsed.history) ? parsed.history.slice(-MAX_HISTORY) : [],
     };
   } catch {
     return base;
@@ -94,7 +97,8 @@ export function saveProgress(progress, storage = typeof localStorage !== 'undefi
 }
 
 /**
- * Record a completed round for a level, optionally updating per-degree miss stats.
+ * Record a completed round for a level, optionally updating per-degree miss stats
+ * and appending to the capped 40-round history log.
  * @param {object} progress
  * @param {number} levelId
  * @param {number} accuracy - 0..1
@@ -102,6 +106,8 @@ export function saveProgress(progress, storage = typeof localStorage !== 'undefi
  * @param {number[]} [details.missedDegrees] - Scale degrees (1..7) missed in this round
  * @param {number[]} [details.testedDegrees] - All scale degrees (1..7) tested in this round
  * @param {'major'|'minor'} [details.mode] - Scale mode override
+ * @param {number} [details.ts] - Timestamp override (ms)
+ * @param {string} [details.title] - Melody title or phrase label
  */
 export function recordRoundResult(progress, levelId, accuracy, details = {}) {
   const next = structuredClone(progress);
@@ -153,6 +159,19 @@ export function recordRoundResult(progress, levelId, accuracy, details = {}) {
   }
 
   next.degreeStats[mode] = modeStats;
+
+  const existingHistory = Array.isArray(next.history) ? next.history : [];
+  next.history = [
+    ...existingHistory,
+    {
+      ts: details?.ts || Date.now(),
+      levelId,
+      accuracy,
+      mode,
+      title: details?.title || '',
+    },
+  ].slice(-MAX_HISTORY);
+
   return next;
 }
 
@@ -233,4 +252,101 @@ export function getLevelMastery(progress, levelId) {
 
 export function isLevelMastered(progress, levelId) {
   return getLevelMastery(progress, levelId) >= 100;
+}
+
+/**
+ * Aggregate holistic progress data for the active-level milestone strip
+ * and the Progress Monitor modal.
+ */
+export function getProgressOverview(progress, nowTs = Date.now()) {
+  const history = Array.isArray(progress?.history) ? progress.history : [];
+  const totalCompleted = progress?.totalCompleted || 0;
+  const streak = progress?.streak || 0;
+  const bestStreak = progress?.bestStreak || 0;
+
+  const levelRows = LEVELS.map((lvl) => {
+    const entry = progress?.levels?.[lvl.id] || { attempts: 0, perfect: 0, recentScores: [] };
+    const recentScores = Array.isArray(entry.recentScores) ? entry.recentScores : [];
+    const recentAccuracy = recentScores.length > 0
+      ? Math.round((recentScores.reduce((a, b) => a + b, 0) / recentScores.length) * 100)
+      : null;
+    const mastery = getLevelMastery(progress, lvl.id);
+    const mastered = mastery >= 100;
+
+    return {
+      id: lvl.id,
+      shortName: lvl.shortName,
+      title: lvl.title,
+      mode: lvl.mode,
+      attempts: entry.attempts || 0,
+      perfect: entry.perfect || 0,
+      goal: lvl.masteryGoal,
+      recentAccuracy,
+      mastery,
+      mastered,
+    };
+  });
+
+  const masteredCount = levelRows.filter((row) => row.mastered).length;
+
+  let overallAccuracy = null;
+  if (history.length > 0) {
+    const avg = history.reduce((sum, item) => sum + (item.accuracy || 0), 0) / history.length;
+    overallAccuracy = Math.round(avg * 100);
+  } else {
+    const fallbackScores = Object.values(progress?.levels || {}).flatMap((entry) =>
+      Array.isArray(entry?.recentScores) ? entry.recentScores : []
+    );
+    if (fallbackScores.length > 0) {
+      const avg = fallbackScores.reduce((sum, s) => sum + s, 0) / fallbackScores.length;
+      overallAccuracy = Math.round(avg * 100);
+    }
+  }
+
+  const refDate = new Date(nowTs);
+  const todayCount = history.filter((item) => {
+    if (!item || !item.ts) return false;
+    const d = new Date(item.ts);
+    return d.getFullYear() === refDate.getFullYear()
+      && d.getMonth() === refDate.getMonth()
+      && d.getDate() === refDate.getDate();
+  }).length;
+
+  const buildModeProfile = (mode) => {
+    const modeStats = progress?.degreeStats?.[mode] || {};
+    const weakSet = new Set(getWeakestDegreesSummary(progress, mode, 3).map((w) => w.degree));
+    const list = [];
+    for (let d = 1; d <= 7; d++) {
+      const stat = modeStats[d] || { seen: 0, missed: 0 };
+      const missed = stat.missed || 0;
+      const seen = Math.max(stat.seen || 0, missed);
+      const accuracyPct = seen > 0
+        ? Math.round(Math.max(0, Math.min(1, (seen - missed) / seen)) * 100)
+        : null;
+      list.push({
+        degree: d,
+        seen,
+        missed,
+        accuracyPct,
+        isFocus: weakSet.has(d),
+      });
+    }
+    return list;
+  };
+
+  return {
+    totalCompleted,
+    streak,
+    bestStreak,
+    masteredCount,
+    totalLevels: LEVELS.length,
+    overallAccuracy,
+    todayCount,
+    levelRows,
+    degreeProfile: {
+      major: buildModeProfile('major'),
+      minor: buildModeProfile('minor'),
+    },
+    recentHistory: history.slice(-20),
+  };
 }

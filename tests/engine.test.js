@@ -21,6 +21,7 @@ import {
   createEmptyProgress,
   getDegreeWeights,
   getLevelMastery,
+  getProgressOverview,
   getWeakestDegreesSummary,
   isLevelMastered,
   loadProgress,
@@ -290,4 +291,76 @@ test('progress: per-mode degreeStats, adaptive weights, weakest summary, and v1 
   assert.equal(migrated.levels[8].attempts, 0);
   assert.equal(migrated.degreeStats.major[6].missed, 0);
   assert.equal(migrated.degreeStats.minor[3].seen, 0);
+  assert.deepEqual(migrated.history, []);
+});
+
+test('progress: history capping (40) and getProgressOverview metrics', () => {
+  let p = createEmptyProgress();
+  const emptyOverview = getProgressOverview(p);
+  assert.equal(emptyOverview.totalCompleted, 0);
+  assert.equal(emptyOverview.overallAccuracy, null);
+  assert.equal(emptyOverview.todayCount, 0);
+  assert.equal(emptyOverview.masteredCount, 0);
+  assert.equal(emptyOverview.totalLevels, 8);
+  assert.equal(emptyOverview.levelRows.length, 8);
+  assert.equal(emptyOverview.recentHistory.length, 0);
+
+  const nowTs = new Date(2026, 5, 15, 14, 0, 0).getTime();
+  const yesterdayTs = new Date(2026, 5, 14, 22, 0, 0).getTime();
+
+  // Record 45 rounds (5 yesterday, 40 today) to verify 40-entry cap & todayCount
+  for (let i = 0; i < 5; i++) {
+    p = recordRoundResult(p, 1, 1.0, {
+      ts: yesterdayTs + i * 1000,
+      mode: 'major',
+      title: `Yesterday ${i}`,
+    });
+  }
+  for (let i = 0; i < 40; i++) {
+    p = recordRoundResult(p, 5, i % 2 === 0 ? 1.0 : 0.6, {
+      ts: nowTs + i * 1000,
+      mode: 'major',
+      missedDegrees: i % 2 === 0 ? [] : [6],
+      testedDegrees: [1, 3, 5, 6],
+      title: `Today ${i}`,
+    });
+  }
+
+  assert.equal(p.history.length, 40, 'History must be capped to last 40 rounds');
+  assert.equal(p.history[0].title, 'Today 0');
+  assert.equal(p.history[39].title, 'Today 39');
+
+  const overview = getProgressOverview(p, nowTs + 50000);
+  assert.equal(overview.totalCompleted, 45);
+  assert.equal(overview.todayCount, 40);
+  assert.equal(overview.masteredCount, 1); // Level 1 mastered with 5 perfect rounds
+  assert.equal(overview.overallAccuracy, 80); // 20x 1.0 + 20x 0.6 = 0.80
+  assert.equal(overview.recentHistory.length, 20);
+  assert.equal(overview.recentHistory[0].title, 'Today 20');
+
+  const l1Row = overview.levelRows.find((r) => r.id === 1);
+  assert.equal(l1Row.mastered, true);
+  assert.equal(l1Row.perfect, 5);
+
+  const deg6 = overview.degreeProfile.major.find((d) => d.degree === 6);
+  assert.equal(deg6.seen, 40);
+  assert.equal(deg6.missed, 20);
+  assert.equal(deg6.accuracyPct, 50);
+  assert.equal(deg6.isFocus, true);
+
+  const minorDeg6 = overview.degreeProfile.minor.find((d) => d.degree === 6);
+  assert.equal(minorDeg6.seen, 0);
+  assert.equal(minorDeg6.accuracyPct, null);
+  assert.equal(minorDeg6.isFocus, false);
+
+  // Fallback overallAccuracy from levels[*].recentScores when history is empty (legacy save)
+  const legacyOnlyScores = {
+    ...createEmptyProgress(),
+    levels: {
+      ...createEmptyProgress().levels,
+      1: { attempts: 2, perfect: 1, recentScores: [1.0, 0.5] },
+    },
+    history: [],
+  };
+  assert.equal(getProgressOverview(legacyOnlyScores).overallAccuracy, 75);
 });
