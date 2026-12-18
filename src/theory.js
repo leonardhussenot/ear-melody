@@ -170,3 +170,125 @@ export function formatDegree(degree, mode = 'major', octave = 0, showOctave = fa
   if (!showOctave || octave === 0) return base;
   return octave < 0 ? `${base}↓` : `${base}↑`;
 }
+
+/**
+ * Choose the octave (-1, 0, +1) that places a guessed scale degree closest in pitch
+ * to a reference note, enabling natural-sounding "Hear Yours" answer playback
+ * when degree entry is octave-agnostic (1..7).
+ */
+export function resolveClosestOctave(degree, referenceNote, mode = 'major') {
+  const offsets = SCALE_SEMITONES[mode] || SCALE_SEMITONES.major;
+  if (offsets[degree - 1] === undefined) return 0;
+
+  const refOctave = referenceNote?.octave ?? 0;
+  const refSemi = noteRelativeSemitone(
+    { degree: referenceNote?.degree ?? 1, octave: refOctave },
+    mode
+  );
+
+  const candidates = [...new Set([refOctave, 0, -1, 1])].filter(
+    (oct) => oct >= -1 && oct <= 1
+  );
+
+  let bestOctave = candidates[0];
+  let bestDist = Infinity;
+  for (const oct of candidates) {
+    const semi = noteRelativeSemitone({ degree, octave: oct }, mode);
+    const dist = Math.abs(semi - refSemi);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestOctave = oct;
+    }
+  }
+  return bestOctave;
+}
+
+/**
+ * Convert user-entered scale degrees (1..7, octave-agnostic) into a playable
+ * note array aligned with the actual melody's rhythm and closest register,
+ * ready for side-by-side "Hear Yours" vs. "Hear Actual" audio comparison.
+ */
+export function buildUserAttemptNotes(actualNotes, enteredDegrees, mode = 'major') {
+  return actualNotes.map((actual, idx) => {
+    const actualOctave = actual.octave ?? 0;
+    const beats = actual.beats ?? 1;
+    const guessed = enteredDegrees?.[idx];
+
+    if (guessed === actual.degree) {
+      return {
+        degree: actual.degree,
+        octave: actualOctave,
+        beats,
+        isCorrect: true,
+        actualDegree: actual.degree,
+        actualOctave,
+      };
+    }
+
+    if (Number.isInteger(guessed) && guessed >= 1 && guessed <= 7) {
+      return {
+        degree: guessed,
+        octave: resolveClosestOctave(guessed, actual, mode),
+        beats,
+        isCorrect: false,
+        actualDegree: actual.degree,
+        actualOctave,
+      };
+    }
+
+    return {
+      degree: actual.degree,
+      octave: actualOctave,
+      beats,
+      isCorrect: false,
+      missing: true,
+      actualDegree: actual.degree,
+      actualOctave,
+    };
+  });
+}
+
+/**
+ * Grade a transcription attempt using octave-agnostic functional scale-degree
+ * matching (e.g., entering `5` matches both `5` and `5↓`; entering `7` matches `7↓`).
+ */
+export function gradeDegreeAttempt(actualNotes, enteredDegrees) {
+  const totalCount = actualNotes.length;
+  let correctCount = 0;
+  const missedIndices = [];
+  const missedDegrees = [];
+  const testedDegrees = [];
+  const perSlot = [];
+
+  actualNotes.forEach((actual, index) => {
+    const enteredDegree = enteredDegrees?.[index] ?? null;
+    const isCorrect = enteredDegree === actual.degree;
+    testedDegrees.push(actual.degree);
+
+    if (isCorrect) {
+      correctCount += 1;
+    } else {
+      missedIndices.push(index);
+      missedDegrees.push(actual.degree);
+    }
+
+    perSlot.push({
+      index,
+      expectedDegree: actual.degree,
+      expectedOctave: actual.octave ?? 0,
+      enteredDegree,
+      isCorrect,
+    });
+  });
+
+  const accuracy = totalCount > 0 ? correctCount / totalCount : 1;
+  return {
+    correctCount,
+    totalCount,
+    accuracy,
+    missedIndices,
+    missedDegrees,
+    testedDegrees,
+    perSlot,
+  };
+}

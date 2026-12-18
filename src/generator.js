@@ -1,5 +1,6 @@
 import { getLevelById } from './levels.js';
 import { getFamiliarMelodiesForLevel } from './melodies.js';
+import { getDegreeWeights } from './progress.js';
 import { noteRelativeSemitone } from './theory.js';
 
 /**
@@ -87,13 +88,18 @@ function buildPitchPool(level) {
 
 /**
  * Generate a fresh, musically idiomatic phrase tailored to a level.
+ * Optionally accepts `{ progress, degreeWeights }` to softly bias practice
+ * toward scale degrees the learner misses most, while preserving natural
+ * stepwise voice-leading and cadences.
  */
-export function generateFreshMelody(levelId) {
+export function generateFreshMelody(levelId, options = {}) {
   const level = getLevelById(levelId);
   const [minLen, maxLen] = level.lengthRange;
   const length = randInt(minLen, maxLen);
   const pool = buildPitchPool(level);
   const mode = level.mode;
+  const degreeWeights = options?.degreeWeights
+    || (options?.progress ? getDegreeWeights(options.progress, mode, level.allowedDegrees) : null);
 
   const rhythmChoices = RHYTHM_PATTERNS[length] || [Array(length - 1).fill(1).concat([2])];
   const beats = randChoice(rhythmChoices);
@@ -106,7 +112,10 @@ export function generateFreshMelody(levelId) {
   });
 
   const notes = [];
-  let current = randChoice(startPool.length > 0 ? startPool : pool);
+  const effectiveStartPool = startPool.length > 0 ? startPool : pool;
+  let current = degreeWeights
+    ? weightedPick(effectiveStartPool, (p) => degreeWeights[p.degree] ?? 1)
+    : randChoice(effectiveStartPool);
   notes.push({ degree: current.degree, octave: current.octave, beats: beats[0] });
 
   // Strong cadence requirement for Find-Root and Root-First levels
@@ -143,19 +152,35 @@ export function generateFreshMelody(levelId) {
       const candSemi = noteRelativeSemitone(cand, mode);
       const dist = Math.abs(candSemi - prevSemi);
 
-      // Avoid too many consecutive identical notes (except occasional expressive repeat)
+      let voiceWeight;
       if (dist === 0) {
-        if (level.taskType === 'contour') return 1.1; // let 'same' appear meaningfully in contour level
-        return i === 1 ? 0.55 : 0.28;
+        // Avoid too many consecutive identical notes (except occasional expressive repeat)
+        voiceWeight = level.taskType === 'contour' ? 1.1 : i === 1 ? 0.55 : 0.28;
+      } else if (dist <= 3) {
+        // Stepwise motion (1–3 semitones) is the backbone of natural melodies
+        voiceWeight = 4.2;
+      } else if (dist <= 5) {
+        // Triad leaps (4–5 semitones)
+        voiceWeight = 2.5;
+      } else if (dist <= 9) {
+        // Fifth / sixth leaps (6–9 semitones)
+        voiceWeight = level.id >= 5 ? 1.1 : 0.7;
+      } else {
+        // Wide octave leaps rare
+        voiceWeight = level.id >= 6 && dist === 12 ? 0.45 : 0.12;
       }
-      // Stepwise motion (1–3 semitones) is the backbone of natural melodies
-      if (dist <= 3) return 4.2;
-      // Triad leaps (4–5 semitones)
-      if (dist <= 5) return 2.5;
-      // Fifth / sixth leaps (6–9 semitones)
-      if (dist <= 9) return level.id >= 5 ? 1.1 : 0.7;
-      // Wide octave leaps rare
-      return level.id >= 6 && dist === 12 ? 0.45 : 0.12;
+
+      if (!degreeWeights) return voiceWeight;
+
+      // Softly favor weak degrees without breaking cadences or introducing wide leaps
+      const rawAdaptive = degreeWeights[cand.degree] ?? 1;
+      const adaptiveFactor = isLast
+        ? 1 + (rawAdaptive - 1) * 0.25
+        : dist <= 5
+          ? rawAdaptive
+          : 1 + (rawAdaptive - 1) * 0.4;
+
+      return voiceWeight * adaptiveFactor;
     });
 
     notes.push({ degree: next.degree, octave: next.octave, beats: beats[i] });
@@ -191,7 +216,7 @@ export function generateFreshMelody(levelId) {
     composer: 'Generated Motif',
     isFamiliar: false,
     mode,
-    bpm: level.id <= 2 ? 96 : level.id === 7 ? 98 : 104,
+    bpm: mode === 'minor' ? 98 : level.id <= 2 ? 96 : 104,
     insight: buildFreshInsight(notes, mode),
     notes,
   };
@@ -213,32 +238,47 @@ function buildFreshInsight(notes, mode) {
 }
 
 /**
- * Pick the next melody for a level respecting source ('familiar' | 'fresh' | 'mixed')
- * and avoiding repeating the immediately previous melody ID.
+ * Pick the next melody for a level respecting source ('familiar' | 'fresh' | 'mixed'),
+ * avoiding repeating recently played melody IDs, and optionally applying adaptive
+ * weak-degree weighting via `{ progress, degreeWeights }`.
  */
-export function pickMelodyForLevel(levelId, source = 'mixed', recentIds = []) {
+export function pickMelodyForLevel(levelId, source = 'mixed', recentIds = [], options = {}) {
+  const level = getLevelById(levelId);
+  const degreeWeights = options?.degreeWeights
+    || (options?.progress ? getDegreeWeights(options.progress, level.mode, level.allowedDegrees) : null);
+
   const familiarPool = getFamiliarMelodiesForLevel(levelId).map((m) => ({
     ...m,
     isFamiliar: true,
   }));
 
   const chooseFamiliar = () => {
-    if (familiarPool.length === 0) return generateFreshMelody(levelId);
+    if (familiarPool.length === 0) return generateFreshMelody(levelId, { ...options, degreeWeights });
     const freshChoices = familiarPool.filter((m) => !recentIds.includes(m.id));
     const pool = freshChoices.length > 0 ? freshChoices : familiarPool;
-    return randChoice(pool);
+
+    if (!degreeWeights) return randChoice(pool);
+
+    return weightedPick(pool, (melody) => {
+      const uniqueDegrees = new Set(melody.notes.map((nt) => nt.degree));
+      let extraBoost = 0;
+      for (const deg of uniqueDegrees) {
+        extraBoost += Math.max(0, (degreeWeights[deg] ?? 1) - 1);
+      }
+      return 1 + extraBoost * 0.35;
+    });
   };
 
   if (source === 'familiar') {
     return chooseFamiliar();
   }
   if (source === 'fresh') {
-    return generateFreshMelody(levelId);
+    return generateFreshMelody(levelId, { ...options, degreeWeights });
   }
 
   // 'mixed': 60% familiar, 40% fresh musical phrases
   if (familiarPool.length > 0 && Math.random() < 0.6) {
     return chooseFamiliar();
   }
-  return generateFreshMelody(levelId);
+  return generateFreshMelody(levelId, { ...options, degreeWeights });
 }
