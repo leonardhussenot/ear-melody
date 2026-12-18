@@ -2,24 +2,50 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  buildUserAttemptNotes,
   computeContour,
   degreeToMidi,
   formatDegree,
   getKeyName,
   getResolutionPath,
+  gradeDegreeAttempt,
   midiToFreq,
   noteRelativeSemitone,
   pickComfortableTonic,
+  resolveClosestOctave,
 } from '../src/theory.js';
 import { LEVELS, getLevelById } from '../src/levels.js';
 import { FAMILIAR_MELODIES, getFamiliarMelodiesForLevel } from '../src/melodies.js';
 import { generateFreshMelody, pickMelodyForLevel } from '../src/generator.js';
 import {
   createEmptyProgress,
+  getDegreeWeights,
   getLevelMastery,
+  getWeakestDegreesSummary,
   isLevelMastered,
+  loadProgress,
   recordRoundResult,
 } from '../src/progress.js';
+
+test('levels: 8-level curriculum covers major and two-stage minor progression', () => {
+  assert.equal(LEVELS.length, 8);
+  assert.deepEqual(
+    LEVELS.map((l) => l.id),
+    [1, 2, 3, 4, 5, 6, 7, 8]
+  );
+
+  const l7 = getLevelById(7);
+  assert.equal(l7.slug, 'minor-pentachord');
+  assert.equal(l7.mode, 'minor');
+  assert.deepEqual(l7.allowedDegrees, [1, 2, 3, 4, 5]);
+  assert.equal(l7.defaultDrone, true);
+
+  const l8 = getLevelById(8);
+  assert.equal(l8.slug, 'minor-mode');
+  assert.equal(l8.mode, 'minor');
+  assert.deepEqual(l8.allowedDegrees, [1, 2, 3, 4, 5, 6, 7]);
+  assert.equal(l8.defaultDrone, false);
+});
 
 test('theory: midiToFreq and degreeToMidi are accurate in major and minor', () => {
   assert.equal(Math.round(midiToFreq(69)), 440);
@@ -60,10 +86,69 @@ test('theory: resolution paths always terminate on tonic 1', () => {
   }
 });
 
-test('melodies: every familiar melody satisfies its assigned level constraints and stays <= 9 notes', () => {
-  assert.ok(FAMILIAR_MELODIES.length >= 25, 'Should have a rich library of familiar melodies');
+test('theory: resolveClosestOctave and buildUserAttemptNotes preserve natural register and rhythm', () => {
+  // Guessed degree 6 near low 7↓ (-1 octave) should resolve to octave -1, not 0
+  assert.equal(resolveClosestOctave(6, { degree: 7, octave: -1 }, 'major'), -1);
+  // Guessed degree 2 near high 1↑ (+1 octave) should resolve to octave 1
+  assert.equal(resolveClosestOctave(2, { degree: 1, octave: 1 }, 'major'), 1);
+  // Guessed degree 5 near 6 (0 octave) in minor should stay at octave 0
+  assert.equal(resolveClosestOctave(5, { degree: 6, octave: 0 }, 'minor'), 0);
 
+  const actual = [
+    { degree: 5, octave: -1, beats: 0.5 },
+    { degree: 1, octave: 0, beats: 1.5 },
+    { degree: 7, octave: -1, beats: 1 },
+    { degree: 2, octave: 1, beats: 2 },
+  ];
+  const attempt = buildUserAttemptNotes(actual, [5, 1, 6, null], 'major');
+
+  assert.equal(attempt.length, 4);
+  assert.deepEqual(attempt[0], {
+    degree: 5,
+    octave: -1,
+    beats: 0.5,
+    isCorrect: true,
+    actualDegree: 5,
+    actualOctave: -1,
+  });
+  assert.deepEqual(attempt[2], {
+    degree: 6,
+    octave: -1,
+    beats: 1,
+    isCorrect: false,
+    actualDegree: 7,
+    actualOctave: -1,
+  });
+  assert.equal(attempt[3].missing, true);
+  assert.equal(attempt[3].beats, 2);
+});
+
+test('theory: gradeDegreeAttempt performs octave-agnostic grading and reports missed degrees', () => {
+  const actual = [
+    { degree: 5, octave: -1, beats: 1 },
+    { degree: 1, octave: 0, beats: 1 },
+    { degree: 6, octave: 0, beats: 1 },
+    { degree: 7, octave: -1, beats: 2 },
+  ];
+  const grade = gradeDegreeAttempt(actual, [5, 1, 4, 7]);
+
+  assert.equal(grade.correctCount, 3);
+  assert.equal(grade.totalCount, 4);
+  assert.equal(grade.accuracy, 0.75);
+  assert.deepEqual(grade.missedIndices, [2]);
+  assert.deepEqual(grade.missedDegrees, [6]);
+  assert.deepEqual(grade.testedDegrees, [5, 1, 6, 7]);
+  assert.equal(grade.perSlot[0].isCorrect, true);
+  assert.equal(grade.perSlot[2].isCorrect, false);
+});
+
+test('melodies: 118-melody library satisfies all 8 level constraints and stays <= 9 notes', () => {
+  assert.equal(FAMILIAR_MELODIES.length, 118);
+
+  const ids = new Set();
   for (const melody of FAMILIAR_MELODIES) {
+    assert.ok(!ids.has(melody.id), `Duplicate melody id: ${melody.id}`);
+    ids.add(melody.id);
     assert.ok(melody.notes.length >= 4 && melody.notes.length <= 9, `${melody.id} length ${melody.notes.length} out of range`);
 
     for (const lvlId of melody.levels) {
@@ -93,17 +178,24 @@ test('melodies: every familiar melody satisfies its assigned level constraints a
     assert.ok(Math.min(...midis) >= 48 && Math.max(...midis) <= 84, `${melody.id} pitch range unreasonable`);
   }
 
-  // Every level must have multiple familiar melodies
+  // Every level (1..8) must have a rich pool of familiar melodies
   for (const lvl of LEVELS) {
     const matches = getFamiliarMelodiesForLevel(lvl.id);
-    assert.ok(matches.length >= 5, `Level ${lvl.id} only has ${matches.length} familiar melodies`);
+    assert.ok(matches.length >= 10, `Level ${lvl.id} only has ${matches.length} familiar melodies`);
   }
 });
 
-test('generator: fresh melodies respect level degree pools, lengths, and tonic rules', () => {
+test('generator: fresh melodies respect level degree pools, lengths, tonic rules, and adaptive options', () => {
+  let p = createEmptyProgress();
+  p = recordRoundResult(p, 5, 0.5, {
+    missedDegrees: [6, 6, 7],
+    testedDegrees: [1, 3, 5, 6, 6, 7],
+    mode: 'major',
+  });
+
   for (const lvl of LEVELS) {
     for (let i = 0; i < 40; i++) {
-      const m = generateFreshMelody(lvl.id);
+      const m = generateFreshMelody(lvl.id, { progress: p });
       assert.equal(m.mode, lvl.mode);
       assert.ok(m.notes.length >= lvl.lengthRange[0] && m.notes.length <= lvl.lengthRange[1]);
 
@@ -124,12 +216,21 @@ test('generator: fresh melodies respect level degree pools, lengths, and tonic r
   }
 });
 
-test('generator: pickMelodyForLevel respects source selector', () => {
-  for (let i = 0; i < 10; i++) {
-    const fam = pickMelodyForLevel(5, 'familiar', []);
+test('generator: pickMelodyForLevel respects source selector and adaptive progress across all 8 levels', () => {
+  const p = recordRoundResult(createEmptyProgress(), 8, 0.6, {
+    missedDegrees: [6],
+    testedDegrees: [1, 3, 5, 6, 7],
+    mode: 'minor',
+  });
+
+  for (const lvl of LEVELS) {
+    const fam = pickMelodyForLevel(lvl.id, 'familiar', [], { progress: p });
     assert.equal(fam.isFamiliar, true);
-    const fresh = pickMelodyForLevel(5, 'fresh', []);
+    assert.equal(fam.mode, lvl.mode);
+
+    const fresh = pickMelodyForLevel(lvl.id, 'fresh', [], { progress: p });
     assert.equal(fresh.isFamiliar, false);
+    assert.equal(fresh.mode, lvl.mode);
   }
 });
 
@@ -149,4 +250,44 @@ test('progress: mastery tracking climbs smoothly and unlocks mastery at goal', (
   assert.equal(p.bestStreak, 5);
   assert.equal(getLevelMastery(p, 1), 100);
   assert.equal(isLevelMastered(p, 1), true);
+});
+
+test('progress: per-mode degreeStats, adaptive weights, weakest summary, and v1 migration', () => {
+  let p = createEmptyProgress();
+  p = recordRoundResult(p, 5, 0.6, {
+    missedDegrees: [6, 6],
+    testedDegrees: [1, 3, 5, 6, 6],
+    mode: 'major',
+  });
+
+  const majorWeights = getDegreeWeights(p, 'major', [1, 2, 3, 4, 5, 6, 7]);
+  const minorWeights = getDegreeWeights(p, 'minor', [1, 2, 3, 4, 5, 6, 7]);
+
+  assert.ok(majorWeights[6] > 1.0 && majorWeights[6] <= 2.6, 'Missed degree should receive bounded boost');
+  assert.equal(majorWeights[1], 1.0);
+  assert.equal(minorWeights[6], 1.0, 'Minor weights must stay isolated from major misses');
+
+  const weakest = getWeakestDegreesSummary(p, 'major', 3);
+  assert.equal(weakest.length, 1);
+  assert.equal(weakest[0].degree, 6);
+  assert.equal(weakest[0].missed, 2);
+
+  // Backwards-compatible v1 storage migration without degreeStats or level 8
+  const legacySave = {
+    currentLevelId: 5,
+    streak: 2,
+    bestStreak: 4,
+    totalCompleted: 12,
+    settings: { source: 'familiar' },
+    levels: { 1: { attempts: 5, perfect: 5, recentScores: [1, 1, 1, 1, 1] } },
+  };
+  const mockStorage = {
+    getItem: () => JSON.stringify(legacySave),
+  };
+  const migrated = loadProgress(mockStorage);
+  assert.equal(migrated.currentLevelId, 5);
+  assert.equal(migrated.settings.source, 'familiar');
+  assert.equal(migrated.levels[8].attempts, 0);
+  assert.equal(migrated.degreeStats.major[6].missed, 0);
+  assert.equal(migrated.degreeStats.minor[3].seen, 0);
 });

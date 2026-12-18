@@ -4,6 +4,7 @@ import { LEVELS, getLevelById } from './levels.js';
 import {
   createEmptyProgress,
   getLevelMastery,
+  getWeakestDegreesSummary,
   isLevelMastered,
   loadProgress,
   recordRoundResult,
@@ -12,15 +13,18 @@ import {
 import {
   DEGREE_COLORS,
   DEGREE_LABELS,
+  buildUserAttemptNotes,
   computeContour,
   degreeToMidi,
   formatDegree,
   getKeyName,
   getResolutionPath,
+  gradeDegreeAttempt,
   noteRelativeSemitone,
   pickComfortableTonic,
 } from './theory.js';
 
+const ONBOARDING_KEY = 'ear-melody-onboarding-dismissed-v1';
 const SPEEDS = [0.75, 1.0, 1.2];
 const SPEED_LABELS = { 0.75: '0.75×', 1: '1.0×', 1.2: '1.2×' };
 const DIR_SYMBOLS = { up: '↑', same: '→', down: '↓' };
@@ -30,6 +34,7 @@ class TonicApp {
     this.audio = new AudioEngine();
     this.progress = loadProgress();
     this.recentMelodyIds = [];
+    this.onboardingDismissed = this.loadOnboardingDismissed();
 
     // Active round state
     this.level = getLevelById(this.progress.currentLevelId);
@@ -37,10 +42,13 @@ class TonicApp {
     this.tonicMidi = 60;
     this.droneEnabled = this.level.defaultDrone;
     this.playingIndex = -1;
+    this.playingPass = null; // 'actual' | 'yours' | null
+    this.toastTimer = null;
 
     // Answering state
     this.submitted = false;
     this.rootPhase = 'find-root'; // Level 6: 'find-root' | 'transcribe'
+    this.noOnesSelected = false; // Level 1 explicit "No 1s in melody"
     this.lockedRootIndices = new Set();
     this.selectedRootIndices = new Set(); // Level 1 (multi) or Level 6 Phase 1 (single)
     this.contourEntries = []; // length notes.length - 1, values: 'up'|'same'|'down'|null
@@ -54,13 +62,40 @@ class TonicApp {
     this.modalMode = 'major';
     this.modalTonicMidi = 60;
     this.modalDroneOn = false;
+    this.lastFocusedBeforeModal = null;
 
     this.cacheDom();
     this.applyTheme();
     this.bindEvents();
+    this.renderOnboardingCue();
     this.renderLevelRail();
     this.syncTopControls();
     this.loadNewMelody({ autoplay: false });
+  }
+
+  loadOnboardingDismissed() {
+    try {
+      return typeof localStorage !== 'undefined' && localStorage.getItem(ONBOARDING_KEY) === '1';
+    } catch {
+      return false;
+    }
+  }
+
+  dismissOnboarding() {
+    this.onboardingDismissed = true;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(ONBOARDING_KEY, '1');
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    this.renderOnboardingCue();
+  }
+
+  renderOnboardingCue() {
+    if (!this.el.onboardingCue) return;
+    this.el.onboardingCue.classList.toggle('hidden', this.onboardingDismissed);
   }
 
   cacheDom() {
@@ -73,9 +108,13 @@ class TonicApp {
       themeBtn: document.getElementById('theme-btn'),
       themeIcon: document.getElementById('theme-icon'),
 
+      onboardingCue: document.getElementById('onboarding-cue'),
+      onboardingDismissBtn: document.getElementById('onboarding-dismiss-btn'),
+
       levelBadge: document.getElementById('level-badge'),
       modeBadge: document.getElementById('mode-badge'),
       keyBadge: document.getElementById('key-badge'),
+      keyLockBtn: document.getElementById('key-lock-btn'),
       stageTitle: document.getElementById('stage-title'),
       stageSubtitle: document.getElementById('stage-subtitle'),
       titleVisBtn: document.getElementById('title-visibility-btn'),
@@ -95,8 +134,10 @@ class TonicApp {
       speedBtn: document.getElementById('speed-btn'),
       speedLabel: document.getElementById('speed-label'),
 
+      contourFrame: document.getElementById('contour-frame'),
       contourSvg: document.getElementById('contour-svg'),
       contourCaption: document.getElementById('contour-caption'),
+      postCheckHint: document.getElementById('post-check-hint'),
       slotsContainer: document.getElementById('slots-container'),
       resolutionStrip: document.getElementById('resolution-strip'),
 
@@ -106,17 +147,22 @@ class TonicApp {
       rootTryFeedback: document.getElementById('root-try-feedback'),
       contourPad: document.getElementById('contour-pad'),
       contourKeys: Array.from(document.querySelectorAll('.contour-key')),
+      octaveCue: document.getElementById('octave-cue'),
       degreePad: document.getElementById('degree-pad'),
 
+      noOnesBtn: document.getElementById('no-ones-btn'),
       undoBtn: document.getElementById('undo-btn'),
       clearBtn: document.getElementById('clear-btn'),
       skipBtn: document.getElementById('skip-btn'),
+      stepStatus: document.getElementById('step-status'),
       checkBtn: document.getElementById('check-btn'),
       checkLabel: document.getElementById('check-label'),
 
       feedbackPanel: document.getElementById('feedback-panel'),
       feedbackBadge: document.getElementById('feedback-badge'),
       feedbackDetail: document.getElementById('feedback-detail'),
+      hearYoursBtn: document.getElementById('hear-yours-btn'),
+      hearActualBtn: document.getElementById('hear-actual-btn'),
       resolveMissedBtn: document.getElementById('resolve-missed-btn'),
       nextBtn: document.getElementById('next-btn'),
       feedbackInsight: document.getElementById('feedback-insight'),
@@ -125,19 +171,23 @@ class TonicApp {
       levelUpBtn: document.getElementById('level-up-btn'),
 
       pedagogyTip: document.getElementById('pedagogy-tip'),
-      keyLockBtn: document.getElementById('key-lock-btn'),
+      shortcutHint: document.getElementById('shortcut-hint'),
 
       // Modal
       colorsModal: document.getElementById('colors-modal'),
       colorsCloseBtn: document.getElementById('colors-close-btn'),
       refModeBtns: Array.from(document.querySelectorAll('[data-ref-mode]')),
+      modalKeyPill: document.getElementById('modal-key-pill'),
       modalDroneBtn: document.getElementById('modal-drone-btn'),
+      modalFocusBanner: document.getElementById('modal-focus-banner'),
       colorList: document.getElementById('color-list'),
       resetProgressBtn: document.getElementById('reset-progress-btn'),
     };
   }
 
   bindEvents() {
+    this.el.onboardingDismissBtn?.addEventListener('click', () => this.dismissOnboarding());
+
     // Source selector
     this.el.sourceBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -155,7 +205,7 @@ class TonicApp {
       this.applyTheme();
     });
 
-    // Familiar title visibility ("Blind" vs "Show Title")
+    // Familiar title visibility ("Title: Hidden" vs "Title: Shown")
     this.el.titleVisBtn.addEventListener('click', () => {
       this.progress.settings.showFamiliarTitle = !this.progress.settings.showFamiliarTitle;
       saveProgress(this.progress);
@@ -171,18 +221,39 @@ class TonicApp {
     });
     this.el.speedBtn.addEventListener('click', () => this.cycleSpeed());
 
+    // Contour SVG post-check click & keyboard activation
+    this.el.contourSvg.addEventListener('click', (e) => {
+      if (!this.submitted) return;
+      const dot = e.target.closest('[data-note-idx]');
+      if (dot) {
+        this.handleSlotClick(Number(dot.dataset.noteIdx));
+      }
+    });
+    this.el.contourSvg.addEventListener('keydown', (e) => {
+      if (!this.submitted) return;
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const dot = e.target.closest('[data-note-idx]');
+      if (dot) {
+        e.preventDefault();
+        this.handleSlotClick(Number(dot.dataset.noteIdx));
+      }
+    });
+
     // Contour pad
     this.el.contourKeys.forEach((btn) => {
       btn.addEventListener('click', () => this.enterContour(btn.dataset.dir));
     });
 
     // Action row
+    this.el.noOnesBtn.addEventListener('click', () => this.toggleNoOnes());
     this.el.undoBtn.addEventListener('click', () => this.handleUndo());
     this.el.clearBtn.addEventListener('click', () => this.handleClear());
     this.el.skipBtn.addEventListener('click', () => this.loadNewMelody({ autoplay: false }));
     this.el.checkBtn.addEventListener('click', () => this.handlePrimarySubmit());
 
     // Feedback panel
+    this.el.hearYoursBtn.addEventListener('click', () => this.togglePlayYours());
+    this.el.hearActualBtn.addEventListener('click', () => this.togglePlay());
     this.el.nextBtn.addEventListener('click', () => this.loadNewMelody({ autoplay: true }));
     this.el.resolveMissedBtn.addEventListener('click', () => this.resolveNextMissed());
     this.el.levelUpBtn.addEventListener('click', () => {
@@ -198,7 +269,7 @@ class TonicApp {
       this.renderHeader();
     });
 
-    // Colors modal
+    // Degree Guide modal
     this.el.colorsBtn.addEventListener('click', () => this.openColorsModal());
     this.el.colorsCloseBtn.addEventListener('click', () => this.closeColorsModal());
     this.el.colorsModal.addEventListener('click', (e) => {
@@ -244,16 +315,22 @@ class TonicApp {
   syncTopControls() {
     const { source, speed, loop, newKeyEachRound } = this.progress.settings;
     this.el.sourceBtns.forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.source === source);
+      const isActive = btn.dataset.source === source;
+      btn.classList.toggle('active', isActive);
+      btn.setAttribute('aria-pressed', String(isActive));
     });
     this.el.streakCount.textContent = String(this.progress.streak);
     this.el.streakPill.classList.toggle('hot', this.progress.streak >= 3);
+    this.el.streakPill.setAttribute('aria-label', `Clean consecutive rounds: ${this.progress.streak}`);
     this.el.speedLabel.textContent = SPEED_LABELS[speed] || `${speed}×`;
     this.el.loopBtn.classList.toggle('active', loop);
+    this.el.loopBtn.setAttribute('aria-pressed', String(loop));
     this.audio.setLoop(loop);
-    this.el.keyLockBtn.textContent = newKeyEachRound
-      ? 'New key each round'
-      : `Locked key (${getKeyName(this.tonicMidi, this.level.mode)})`;
+
+    const locked = !newKeyEachRound;
+    this.el.keyLockBtn.textContent = locked ? '🔒 Key locked' : '↻ New key each round';
+    this.el.keyLockBtn.classList.toggle('active', locked);
+    this.el.keyLockBtn.setAttribute('aria-pressed', String(locked));
   }
 
   renderLevelRail() {
@@ -261,15 +338,26 @@ class TonicApp {
     for (const lvl of LEVELS) {
       const mastery = getLevelMastery(this.progress, lvl.id);
       const mastered = isLevelMastered(this.progress, lvl.id);
+      const isActive = lvl.id === this.level.id;
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `level-pill${lvl.id === this.level.id ? ' active' : ''}${mastered ? ' mastered' : ''}`;
+      btn.className = `level-pill${isActive ? ' active' : ''}${mastered ? ' mastered' : ''}`;
       btn.dataset.levelId = String(lvl.id);
-      btn.title = `${lvl.title} — ${mastery}% mastery`;
+      if (isActive) {
+        btn.setAttribute('aria-current', 'step');
+      }
+      const roleHint = lvl.taskType === 'root-then-transcribe'
+        ? '1. Find Root → 2. Transcribe'
+        : lvl.title;
+      btn.title = `${roleHint} — ${mastery}% mastery`;
+      btn.setAttribute(
+        'aria-label',
+        `Level ${lvl.id}: ${lvl.shortName}, ${mastery}% mastery${mastered ? ', mastered' : ''}`
+      );
       btn.innerHTML = `
         <span class="level-pill-top">
           <span>L${lvl.id}</span>
-          ${mastered ? '<span class="level-pill-check">✓</span>' : `<span>${mastery > 0 ? `${mastery}%` : ''}</span>`}
+          ${mastered ? '<span class="level-pill-check" aria-hidden="true">✓</span>' : `<span>${mastery > 0 ? `${mastery}%` : ''}</span>`}
         </span>
         <span class="level-pill-name">${lvl.shortName}</span>
         <span class="level-pill-bar"><span class="level-pill-fill" style="width:${mastery}%"></span></span>
@@ -297,6 +385,7 @@ class TonicApp {
   loadNewMelody({ autoplay = false } = {}) {
     this.audio.stopMelody();
     this.playingIndex = -1;
+    this.playingPass = null;
     this.submitted = false;
     this.lastResult = null;
     this.newlyMasteredLevelId = null;
@@ -305,7 +394,8 @@ class TonicApp {
     const melody = pickMelodyForLevel(
       this.level.id,
       this.progress.settings.source,
-      this.recentMelodyIds
+      this.recentMelodyIds,
+      { progress: this.progress }
     );
     this.melody = melody;
     this.recentMelodyIds = [...this.recentMelodyIds, melody.id].slice(-5);
@@ -317,6 +407,7 @@ class TonicApp {
     // Reset task inputs
     const n = melody.notes.length;
     this.rootPhase = this.level.taskType === 'root-then-transcribe' ? 'find-root' : 'transcribe';
+    this.noOnesSelected = false;
     this.selectedRootIndices = new Set();
     this.lockedRootIndices = new Set();
     this.contourEntries = Array(Math.max(0, n - 1)).fill(null);
@@ -331,6 +422,7 @@ class TonicApp {
     }
 
     this.el.rootTryFeedback.classList.add('hidden');
+    this.el.postCheckHint.classList.add('hidden');
     this.el.feedbackPanel.classList.add('hidden');
     this.el.inputZone.classList.remove('hidden');
 
@@ -385,18 +477,22 @@ class TonicApp {
     this.el.titleVisBtn.classList.toggle('hidden', !isFamiliar);
 
     if (!isFamiliar) {
+      this.el.melodyTag.classList.remove('hidden');
       this.el.melodyTag.innerHTML = 'Fresh musical phrase';
       return;
     }
 
     const showTitle = this.progress.settings.showFamiliarTitle;
-    this.el.titleVisBtn.textContent = showTitle ? 'Title Shown (Audiate)' : 'Blind Mode';
+    this.el.titleVisBtn.textContent = showTitle ? 'Title: Shown' : 'Title: Hidden';
+    this.el.titleVisBtn.setAttribute('aria-pressed', String(showTitle));
     this.el.titleVisBtn.classList.toggle('active', showTitle);
 
     if (this.submitted || showTitle) {
+      this.el.melodyTag.classList.remove('hidden');
       this.el.melodyTag.innerHTML = `<span class="melody-title-chip">♪ ${this.melody.title}</span>`;
     } else {
-      this.el.melodyTag.innerHTML = 'Familiar melody · <em>hidden</em>';
+      this.el.melodyTag.innerHTML = '';
+      this.el.melodyTag.classList.add('hidden');
     }
   }
 
@@ -413,17 +509,42 @@ class TonicApp {
   }
 
   renderTransport() {
-    this.el.playBtn.classList.toggle('playing', this.audio.isPlaying);
-    this.el.playIcon.textContent = this.audio.isPlaying ? '■' : '▶';
-    this.el.playLabel.textContent = this.audio.isPlaying ? 'Stop' : 'Play Melody';
+    const playingActual = this.audio.isPlaying && this.playingPass !== 'yours';
+    const playingYours = this.audio.isPlaying && this.playingPass === 'yours';
+
+    this.el.playBtn.classList.toggle('playing', playingActual);
+    this.el.playIcon.textContent = playingActual ? '■' : '▶';
+    this.el.playLabel.textContent = playingActual ? 'Stop' : 'Play Melody';
 
     this.el.droneBtn.classList.toggle('active', this.droneEnabled);
+    this.el.droneBtn.setAttribute('aria-pressed', String(this.droneEnabled));
     this.el.droneLabel.textContent = !this.level.defaultDrone && !this.droneEnabled
       ? 'Drone Hint'
       : 'Drone';
 
     const hideTonicHint = this.level.taskType === 'root-then-transcribe' && this.rootPhase === 'find-root' && !this.submitted;
     this.el.tonicBtn.textContent = hideTonicHint ? 'Hint: Hear 1' : 'Hear 1';
+    this.el.tonicBtn.title = hideTonicHint
+      ? 'Play Home (1) hint reference (T)'
+      : 'Play Home (1) chord reference (T)';
+
+    if (this.el.hearYoursBtn) {
+      this.el.hearYoursBtn.textContent = playingYours ? '■ Stop Yours' : '▶ Hear Yours';
+      this.el.hearYoursBtn.classList.toggle('active', playingYours);
+    }
+    if (this.el.hearActualBtn) {
+      this.el.hearActualBtn.textContent = playingActual ? '■ Stop' : '▶ Hear Actual';
+      this.el.hearActualBtn.classList.toggle('active', playingActual);
+    }
+  }
+
+  getDegreeUnlockHint(deg, mode) {
+    for (const lvl of LEVELS) {
+      if (lvl.mode === mode && lvl.allowedDegrees.includes(deg)) {
+        return `Unlocks in Level ${lvl.id} (${lvl.shortName})`;
+      }
+    }
+    return 'Locked at this level';
   }
 
   renderDegreePad() {
@@ -439,6 +560,10 @@ class TonicApp {
       btn.className = `pad-key${deg === 1 ? ' is-tonic' : ''}`;
       btn.disabled = !allowed;
       btn.dataset.degree = String(deg);
+      btn.title = allowed
+        ? `${labels[deg]} (${colors[deg].name}) — ${colors[deg].hint}`
+        : this.getDegreeUnlockHint(deg, mode);
+      btn.setAttribute('aria-label', `Degree ${labels[deg]}: ${colors[deg].name}`);
       btn.innerHTML = `
         <span class="pad-symbol">${labels[deg]}</span>
         <span class="pad-sub">${colors[deg].name}</span>
@@ -456,16 +581,34 @@ class TonicApp {
 
     this.el.tapPrompt.classList.toggle('hidden', !isRootSelection);
     this.el.contourPad.classList.toggle('hidden', !isContour);
+    this.el.octaveCue.classList.toggle('hidden', !isTranscribe);
     this.el.degreePad.classList.toggle('hidden', !isTranscribe);
+    this.el.noOnesBtn.classList.toggle('hidden', task !== 'find-root');
 
     if (task === 'find-root') {
-      this.el.tapPromptText.innerHTML = 'Tap every note slot above that lands on <strong>1 (Home)</strong>.';
+      this.el.tapPromptText.innerHTML = 'Tap every note on <strong>1 (Home)</strong> — there may be one, several, or none.';
       this.el.checkLabel.textContent = 'Check';
     } else if (task === 'root-then-transcribe' && this.rootPhase === 'find-root') {
       this.el.tapPromptText.innerHTML = 'Tap the note slot where <strong>1 (Home)</strong> lands, then confirm.';
       this.el.checkLabel.textContent = 'Lock Root';
     } else {
       this.el.checkLabel.textContent = 'Check';
+    }
+
+    this.renderShortcutHint();
+  }
+
+  renderShortcutHint() {
+    if (!this.el.shortcutHint) return;
+    const task = this.level.taskType;
+    if (task === 'find-root') {
+      this.el.shortcutHint.textContent = 'Space: Play · 1–9: Toggle 1s · N: No 1s · D: Drone · L: Loop · Enter: Check';
+    } else if (task === 'root-then-transcribe' && this.rootPhase === 'find-root') {
+      this.el.shortcutHint.textContent = 'Space: Play · 1–9: Pick Root · D: Drone · L: Loop · Enter: Lock Root';
+    } else if (task === 'contour') {
+      this.el.shortcutHint.textContent = 'Space: Play · ↑ → ↓: Contour · Backspace: Undo · D: Drone · L: Loop · Enter: Check';
+    } else {
+      this.el.shortcutHint.textContent = 'Space: Play · 1–7: Degrees · ← →: Move · D: Drone · L: Loop · Enter: Check';
     }
   }
 
@@ -485,12 +628,13 @@ class TonicApp {
 
       if (idx === this.playingIndex) btn.classList.add('playing');
 
+      let indexLabel = String(idx + 1);
       let valueHtml = '<span class="slot-value empty">·</span>';
       let subHtml = '';
+      let ariaLabel = `Note ${idx + 1}`;
 
       if (this.submitted) {
         btn.classList.add('revealed');
-        // Post-check reveal state for every level
         const actualLabel = formatDegree(note.degree, mode, note.octave, true);
 
         if (task === 'find-root') {
@@ -500,17 +644,21 @@ class TonicApp {
             btn.classList.add('correct');
             valueHtml = `<span class="slot-value">${actualLabel}</span>`;
             subHtml = 'home ✓';
+            ariaLabel = `Note ${idx + 1}: actual ${actualLabel}, marked correctly`;
           } else if (isTonic && !userPicked) {
             btn.classList.add('wrong');
             valueHtml = `<span class="slot-value">${actualLabel}</span>`;
             subHtml = 'missed 1';
+            ariaLabel = `Note ${idx + 1}: actual ${actualLabel}, missed tonic — tap to resolve`;
           } else if (!isTonic && userPicked) {
             btn.classList.add('wrong');
             valueHtml = `<span class="slot-value">${actualLabel}</span>`;
             subHtml = 'not 1';
+            ariaLabel = `Note ${idx + 1}: actual ${actualLabel}, not tonic — tap to resolve`;
           } else {
             valueHtml = `<span class="slot-value">${actualLabel}</span>`;
             subHtml = '';
+            ariaLabel = `Note ${idx + 1}: actual ${actualLabel}`;
           }
         } else if (task === 'contour') {
           const actualContour = computeContour(notes, mode);
@@ -518,7 +666,9 @@ class TonicApp {
             btn.classList.add('anchor');
             valueHtml = `<span class="slot-value">${actualLabel}</span>`;
             subHtml = 'start';
+            ariaLabel = `Note 1: starting pitch ${actualLabel}, tap to hear`;
           } else {
+            indexLabel = `${idx}→${idx + 1}`;
             const expectedDir = actualContour[idx - 1];
             const guessedDir = this.contourEntries[idx - 1];
             const ok = guessedDir === expectedDir;
@@ -527,9 +677,9 @@ class TonicApp {
             subHtml = ok
               ? actualLabel
               : `<span class="struck">${DIR_SYMBOLS[guessedDir] || '?'}</span><span class="actual-deg">${actualLabel}</span>`;
+            ariaLabel = `Step ${idx} to ${idx + 1}: actual ${expectedDir} (${actualLabel}), ${ok ? 'correct' : `entered ${guessedDir || 'empty'}, tap to resolve`}`;
           }
         } else {
-          // Transcribe / Root+Transcribe reveal
           const guessed = this.degreeEntries[idx];
           const ok = guessed === note.degree;
           btn.classList.add(ok ? 'correct' : 'wrong');
@@ -537,58 +687,90 @@ class TonicApp {
           if (!ok) {
             const guessedLabel = guessed ? formatDegree(guessed, mode) : '?';
             subHtml = `<span class="struck">${guessedLabel}</span> → <span class="actual-deg">${actualLabel}</span>`;
+            ariaLabel = `Note ${idx + 1}: entered ${guessedLabel}, actual ${actualLabel} — tap to resolve to 1`;
           } else {
             subHtml = '✓';
+            ariaLabel = `Note ${idx + 1}: ${actualLabel}, correct — tap to hear`;
           }
         }
-        btn.title = `Click to hear note #${idx + 1} (${formatDegree(note.degree, mode, note.octave, true)}) — resolves to 1 if missed`;
+        btn.title = `Click to hear note #${idx + 1} (${actualLabel}) — resolves to 1 if missed`;
       } else {
         // Active answering state
         if (task === 'find-root') {
           const picked = this.selectedRootIndices.has(idx);
+          btn.setAttribute('aria-pressed', String(picked));
           if (picked) {
             btn.classList.add('selected-root');
             valueHtml = '<span class="slot-value">1</span>';
             subHtml = 'home';
+            ariaLabel = `Note ${idx + 1}: marked as 1 (Home)`;
+          } else {
+            ariaLabel = `Note ${idx + 1}: unmarked, tap if this note lands on 1`;
           }
         } else if (task === 'root-then-transcribe' && this.rootPhase === 'find-root') {
           const picked = this.selectedRootIndices.has(idx);
+          btn.setAttribute('aria-pressed', String(picked));
           if (picked) {
             btn.classList.add('selected-root');
             valueHtml = '<span class="slot-value">1?</span>';
             subHtml = 'root';
+            ariaLabel = `Note ${idx + 1}: selected candidate for Root (1)`;
+          } else {
+            ariaLabel = `Note ${idx + 1}: tap to select as Root (1)`;
           }
         } else if (task === 'contour') {
           if (idx === 0) {
             btn.classList.add('anchor');
             valueHtml = '<span class="slot-value">●</span>';
             subHtml = 'start';
+            btn.title = 'Click to hear Note 1 (starting pitch)';
+            ariaLabel = 'Note 1: starting pitch anchor, click to hear';
           } else {
+            indexLabel = `${idx}→${idx + 1}`;
             const stepIdx = idx - 1;
             const dir = this.contourEntries[stepIdx];
-            if (stepIdx === this.cursor) btn.classList.add('cursor');
+            if (stepIdx === this.cursor) {
+              btn.classList.add('cursor');
+              btn.setAttribute('aria-current', 'step');
+            }
             if (dir) {
               valueHtml = `<span class="slot-value">${DIR_SYMBOLS[dir]}</span>`;
               subHtml = dir;
+              ariaLabel = `Step ${idx} to ${idx + 1}: ${dir}`;
+            } else {
+              ariaLabel = `Step ${idx} to ${idx + 1}: empty`;
             }
           }
         } else {
-          // Transcribe (Levels 3-5, Level 6 Phase 2, Level 7)
+          // Transcribe (Levels 3-5, Level 6 Phase 2, Levels 7-8)
           const isLocked = this.lockedRootIndices.has(idx);
           const entered = this.degreeEntries[idx];
-          if (isLocked) btn.classList.add('locked-root');
-          if (idx === this.cursor) btn.classList.add('cursor');
+          if (isLocked) {
+            btn.classList.add('locked-root');
+            btn.title = 'Locked Root (1) — click to hear this pitch';
+          }
+          if (idx === this.cursor) {
+            btn.classList.add('cursor');
+            btn.setAttribute('aria-current', 'step');
+          }
           if (entered) {
-            valueHtml = `<span class="slot-value">${formatDegree(entered, mode)}</span>`;
+            const enteredLabel = formatDegree(entered, mode);
+            valueHtml = `<span class="slot-value">${enteredLabel}</span>`;
             subHtml = isLocked ? 'root ✓' : '';
+            ariaLabel = isLocked
+              ? `Note ${idx + 1}: locked Root 1, click to hear pitch`
+              : `Note ${idx + 1}: entered ${enteredLabel}`;
+          } else {
+            ariaLabel = `Note ${idx + 1}: empty`;
           }
         }
       }
 
+      btn.setAttribute('aria-label', ariaLabel);
       const beatWidthPct = Math.round(28 + ((note.beats || 1) / maxBeats) * 52);
 
       btn.innerHTML = `
-        <span class="slot-index">${idx + 1}</span>
+        <span class="slot-index">${indexLabel}</span>
         ${valueHtml}
         <span class="slot-sub">${subHtml}</span>
         <span class="slot-beat-bar" style="width:${beatWidthPct}%"></span>
@@ -603,7 +785,7 @@ class TonicApp {
    * Draw sleek SVG visualization:
    * - Level 2 (Contour) pre-submit: draws live user contour path.
    * - Other levels pre-submit: draws clean rhythmic pulse timeline (no pitch spoiler).
-   * - Post-submit (all levels): reveals true melodic pitch curve with tonic 1 line!
+   * - Post-submit (all levels): reveals true melodic pitch curve with interactive tonic 1 line & dots!
    */
   renderContourSvg() {
     const svg = this.el.contourSvg;
@@ -633,6 +815,7 @@ class TonicApp {
         x: xFor(i),
         y: yForSemi(semis[i]),
         degree: nt.degree,
+        label: formatDegree(nt.degree, mode, nt.octave, true),
         ok: this.isSlotCorrect(i),
       }));
 
@@ -651,9 +834,14 @@ class TonicApp {
           : p.ok
             ? 'var(--sage)'
             : 'var(--terra)';
-        const r = isPlaying ? 7 : p.degree === 1 ? 6 : 5;
+        const r = isPlaying ? 7.5 : p.degree === 1 ? 6.5 : 5.5;
+        const actionHint = p.ok ? 'tap to hear' : 'tap to resolve to 1';
         markup += `
-          <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${r}" fill="${fill}" stroke="var(--bg)" stroke-width="2" />
+          <circle class="contour-dot" data-note-idx="${i}" tabindex="0" role="button"
+                  aria-label="Note ${i + 1}: ${p.label}, ${actionHint}"
+                  cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${r}" fill="${fill}" stroke="var(--bg)" stroke-width="2">
+            <title>Note #${i + 1}: ${p.label} (${actionHint})</title>
+          </circle>
         `;
       });
 
@@ -663,7 +851,7 @@ class TonicApp {
 
     // Level 2 (Contour) live drawing while answering
     if (this.level.taskType === 'contour') {
-      this.el.contourCaption.textContent = 'Your sketched contour';
+      this.el.contourCaption.textContent = 'Your sketched contour (N notes, N−1 steps)';
       const levels = [0];
       for (let i = 0; i < this.contourEntries.length; i++) {
         const dir = this.contourEntries[i];
@@ -771,9 +959,10 @@ class TonicApp {
   // =========================================================================
 
   togglePlay() {
-    if (this.audio.isPlaying) {
+    if (this.audio.isPlaying && this.playingPass !== 'yours') {
       this.audio.stopMelody();
       this.playingIndex = -1;
+      this.playingPass = null;
       this.renderTransport();
       this.renderSlots();
       this.renderContourSvg();
@@ -787,6 +976,7 @@ class TonicApp {
       this.audio.startDrone(this.tonicMidi, this.level.droneVolume);
     }
 
+    this.playingPass = 'actual';
     this.audio.playMelody({
       notes: this.melody.notes,
       tonicMidi: this.tonicMidi,
@@ -801,6 +991,52 @@ class TonicApp {
       },
       onPlaybackEnd: () => {
         this.playingIndex = -1;
+        this.playingPass = null;
+        this.renderTransport();
+        this.renderSlots();
+        this.renderContourSvg();
+      },
+    });
+    this.renderTransport();
+  }
+
+  togglePlayYours() {
+    if (!this.submitted) return;
+    if (this.audio.isPlaying && this.playingPass === 'yours') {
+      this.audio.stopMelody();
+      this.playingIndex = -1;
+      this.playingPass = null;
+      this.renderTransport();
+      this.renderSlots();
+      this.renderContourSvg();
+      return;
+    }
+
+    if (this.droneEnabled && !this.audio.droneActive) {
+      this.audio.startDrone(this.tonicMidi, this.level.droneVolume);
+    }
+
+    const attemptNotes = buildUserAttemptNotes(
+      this.melody.notes,
+      this.degreeEntries,
+      this.melody.mode
+    );
+    this.playingPass = 'yours';
+    this.audio.playMelody({
+      notes: attemptNotes,
+      tonicMidi: this.tonicMidi,
+      mode: this.melody.mode,
+      bpm: this.melody.bpm || 104,
+      speedMultiplier: this.progress.settings.speed,
+      onNoteStart: (idx) => {
+        this.playingIndex = idx;
+        this.renderTransport();
+        this.renderSlots();
+        this.renderContourSvg();
+      },
+      onPlaybackEnd: () => {
+        this.playingIndex = -1;
+        this.playingPass = null;
         this.renderTransport();
         this.renderSlots();
         this.renderContourSvg();
@@ -836,6 +1072,17 @@ class TonicApp {
   // User Input Handling
   // =========================================================================
 
+  toggleNoOnes() {
+    if (this.submitted || this.level.taskType !== 'find-root') return;
+    this.noOnesSelected = !this.noOnesSelected;
+    if (this.noOnesSelected) {
+      this.selectedRootIndices.clear();
+    }
+    this.renderSlots();
+    this.renderContourSvg();
+    this.updateActionButtons();
+  }
+
   handleSlotClick(idx) {
     if (this.submitted) {
       const note = this.melody.notes[idx];
@@ -850,6 +1097,7 @@ class TonicApp {
 
     const task = this.level.taskType;
     if (task === 'find-root') {
+      this.noOnesSelected = false;
       if (this.selectedRootIndices.has(idx)) {
         this.selectedRootIndices.delete(idx);
       } else {
@@ -871,19 +1119,28 @@ class TonicApp {
     }
 
     if (task === 'contour') {
-      if (idx > 0) {
-        this.cursor = idx - 1;
-        this.renderSlots();
+      if (idx === 0) {
+        const note = this.melody.notes[0];
+        const midi = degreeToMidi(this.tonicMidi, note.degree, note.octave, this.melody.mode);
+        this.audio.playSingleNote(midi, 0.7, 0.75);
+        return;
       }
+      this.cursor = idx - 1;
+      this.renderSlots();
       return;
     }
 
-    // Transcribe: move cursor to clicked slot (unless locked root in Level 6)
-      if (!this.lockedRootIndices.has(idx)) {
-        this.cursor = idx;
-        this.renderSlots();
-        this.renderContourSvg();
-      }
+    // Transcribe: audition locked root pitch in Level 6 Phase 2, or move cursor
+    if (this.lockedRootIndices.has(idx)) {
+      const note = this.melody.notes[idx];
+      const midi = degreeToMidi(this.tonicMidi, 1, note.octave, this.melody.mode);
+      this.audio.playSingleNote(midi, 0.6, 0.72);
+      return;
+    }
+
+    this.cursor = idx;
+    this.renderSlots();
+    this.renderContourSvg();
   }
 
   enterContour(dir) {
@@ -935,7 +1192,6 @@ class TonicApp {
         return;
       }
     }
-    // All filled: stay on last non-locked index
     if (this.cursor < len - 1 && !this.lockedRootIndices.has(this.cursor + 1)) {
       this.cursor += 1;
     }
@@ -945,7 +1201,25 @@ class TonicApp {
     if (this.submitted) return;
     const task = this.level.taskType;
 
-    if (task === 'find-root' || (task === 'root-then-transcribe' && this.rootPhase === 'find-root')) {
+    if (task === 'find-root') {
+      if (this.noOnesSelected) {
+        this.noOnesSelected = false;
+        this.renderSlots();
+        this.renderContourSvg();
+        this.updateActionButtons();
+        return;
+      }
+      const arr = Array.from(this.selectedRootIndices);
+      if (arr.length > 0) {
+        this.selectedRootIndices.delete(arr[arr.length - 1]);
+        this.renderSlots();
+        this.renderContourSvg();
+        this.updateActionButtons();
+      }
+      return;
+    }
+
+    if (task === 'root-then-transcribe' && this.rootPhase === 'find-root') {
       const arr = Array.from(this.selectedRootIndices);
       if (arr.length > 0) {
         this.selectedRootIndices.delete(arr[arr.length - 1]);
@@ -989,7 +1263,10 @@ class TonicApp {
   handleClear() {
     if (this.submitted) return;
     const task = this.level.taskType;
-    if (task === 'find-root' || (task === 'root-then-transcribe' && this.rootPhase === 'find-root')) {
+    if (task === 'find-root') {
+      this.noOnesSelected = false;
+      this.selectedRootIndices.clear();
+    } else if (task === 'root-then-transcribe' && this.rootPhase === 'find-root') {
       this.selectedRootIndices.clear();
     } else if (task === 'contour') {
       this.contourEntries.fill(null);
@@ -1007,23 +1284,87 @@ class TonicApp {
   updateActionButtons() {
     const task = this.level.taskType;
     let canCheck = false;
+    let statusText = '';
+    let checkTitle = '';
 
     if (task === 'find-root') {
-      canCheck = this.selectedRootIndices.size > 0;
+      this.el.noOnesBtn.classList.toggle('active', this.noOnesSelected);
+      this.el.noOnesBtn.setAttribute('aria-pressed', String(this.noOnesSelected));
+
+      if (this.noOnesSelected) {
+        canCheck = true;
+        statusText = "Marked 'No 1s' — press Enter to Check";
+        checkTitle = 'Check your answer (Enter)';
+      } else if (this.selectedRootIndices.size > 0) {
+        canCheck = true;
+        const count = this.selectedRootIndices.size;
+        statusText = `${count} note${count === 1 ? '' : 's'} marked as 1 — ready to Check`;
+        checkTitle = 'Check your answer (Enter)';
+      } else {
+        canCheck = false;
+        statusText = "Select 1s above or tap 'No 1s'";
+        checkTitle = "Select at least one note on 1 or tap 'No 1s in melody'";
+      }
     } else if (task === 'root-then-transcribe' && this.rootPhase === 'find-root') {
       canCheck = this.selectedRootIndices.size === 1;
+      statusText = canCheck
+        ? 'Ready — press Enter to Lock Root'
+        : 'Tap 1 note on Home (1)';
+      checkTitle = canCheck
+        ? 'Lock Root (Enter)'
+        : 'Tap one note slot where 1 (Home) lands';
     } else if (task === 'contour') {
-      canCheck = this.contourEntries.every((v) => v !== null);
+      const total = this.contourEntries.length;
+      const filled = this.contourEntries.filter((v) => v !== null).length;
+      const remaining = total - filled;
+      canCheck = remaining === 0;
+      statusText = remaining === 0
+        ? 'Ready — press Enter to Check'
+        : `Fill ${remaining} more step${remaining === 1 ? '' : 's'} (${filled}/${total})`;
+      checkTitle = remaining === 0
+        ? 'Check your answer (Enter)'
+        : `Fill ${remaining} more contour step${remaining === 1 ? '' : 's'} to enable Check`;
     } else {
-      canCheck = this.degreeEntries.every((v) => v !== null);
+      const total = this.degreeEntries.length;
+      const filled = this.degreeEntries.filter((v) => v !== null).length;
+      const remaining = total - filled;
+      canCheck = remaining === 0;
+      statusText = remaining === 0
+        ? 'Ready — press Enter to Check'
+        : `Fill ${remaining} more note${remaining === 1 ? '' : 's'} (${filled}/${total})`;
+      checkTitle = remaining === 0
+        ? 'Check your answer (Enter)'
+        : `Fill ${remaining} more note${remaining === 1 ? '' : 's'} to enable Check`;
     }
 
     this.el.checkBtn.disabled = !canCheck;
+    this.el.checkBtn.title = checkTitle;
+    this.el.checkBtn.setAttribute('aria-label', checkTitle);
+    if (this.el.stepStatus) {
+      this.el.stepStatus.textContent = statusText;
+    }
   }
 
   // =========================================================================
   // Evaluation & Resolution Feedback
   // =========================================================================
+
+  showStatusToast(message, { tone = 'accent', durationMs = 0 } = {}) {
+    if (this.toastTimer) {
+      clearTimeout(this.toastTimer);
+      this.toastTimer = null;
+    }
+    this.el.resolutionStrip.textContent = message;
+    this.el.resolutionStrip.classList.remove('hidden', 'info');
+    if (tone === 'info') {
+      this.el.resolutionStrip.classList.add('info');
+    }
+    if (durationMs > 0) {
+      this.toastTimer = setTimeout(() => {
+        this.hideResolutionStrip();
+      }, durationMs);
+    }
+  }
 
   handlePrimarySubmit() {
     if (this.submitted) {
@@ -1040,14 +1381,12 @@ class TonicApp {
 
       const note = this.melody.notes[picked];
       if (note.degree === 1) {
-        // Root found! Lock this slot (and advance to transcribe!)
         this.lockedRootIndices.add(picked);
         this.degreeEntries[picked] = 1;
         this.rootPhase = 'transcribe';
         this.cursor = this.degreeEntries.findIndex((val, i) => !this.lockedRootIndices.has(i));
         if (this.cursor === -1) this.cursor = 0;
 
-        // Play warm confirmation tonic
         const midi = degreeToMidi(this.tonicMidi, 1, note.octave, this.melody.mode);
         this.audio.playSingleNote(midi, 0.55, 0.7);
 
@@ -1059,8 +1398,11 @@ class TonicApp {
         this.renderSlots();
         this.renderContourSvg();
         this.updateActionButtons();
+        this.showStatusToast(
+          `Root (1) locked at #${picked + 1} — now fill the other notes (tap locked #${picked + 1} anytime to hear 1)`,
+          { tone: 'info', durationMs: 3600 }
+        );
       } else {
-        // Gentle feedback + let them try again (or listen for home)
         this.el.rootTryFeedback.textContent = `Note #${picked + 1} has tension — keep listening for where the melody settles home (or tap Drone Hint).`;
         this.el.rootTryFeedback.classList.remove('hidden');
         const midi = degreeToMidi(this.tonicMidi, note.degree, note.octave, this.melody.mode);
@@ -1074,26 +1416,38 @@ class TonicApp {
     let correctCount = 0;
     let totalCount = notes.length;
     const missedIndices = [];
+    let roundDetails = undefined;
 
     if (task === 'find-root') {
       const tonicIndices = notes.map((nt, i) => (nt.degree === 1 ? i : -1)).filter((i) => i !== -1);
-      const userSet = this.selectedRootIndices;
-      let truePos = 0;
-      let falsePos = 0;
-      notes.forEach((nt, i) => {
-        const isTonic = nt.degree === 1;
-        const picked = userSet.has(i);
-        if (isTonic && picked) truePos += 1;
-        if (!isTonic && picked) {
-          falsePos += 1;
-          missedIndices.push(i);
+      if (this.noOnesSelected) {
+        if (tonicIndices.length === 0) {
+          correctCount = 1;
+          totalCount = 1;
+        } else {
+          correctCount = 0;
+          totalCount = tonicIndices.length;
+          missedIndices.push(...tonicIndices);
         }
-        if (isTonic && !picked) {
-          missedIndices.push(i);
-        }
-      });
-      totalCount = tonicIndices.length + falsePos;
-      correctCount = truePos;
+      } else {
+        const userSet = this.selectedRootIndices;
+        let truePos = 0;
+        let falsePos = 0;
+        notes.forEach((nt, i) => {
+          const isTonic = nt.degree === 1;
+          const picked = userSet.has(i);
+          if (isTonic && picked) truePos += 1;
+          if (!isTonic && picked) {
+            falsePos += 1;
+            missedIndices.push(i);
+          }
+          if (isTonic && !picked) {
+            missedIndices.push(i);
+          }
+        });
+        totalCount = tonicIndices.length + falsePos;
+        correctCount = truePos;
+      }
     } else if (task === 'contour') {
       const actual = computeContour(notes, this.melody.mode);
       totalCount = actual.length;
@@ -1105,19 +1459,21 @@ class TonicApp {
         }
       });
     } else {
-      notes.forEach((nt, i) => {
-        if (this.degreeEntries[i] === nt.degree) {
-          correctCount += 1;
-        } else {
-          missedIndices.push(i);
-        }
-      });
+      const grade = gradeDegreeAttempt(notes, this.degreeEntries);
+      correctCount = grade.correctCount;
+      totalCount = grade.totalCount;
+      missedIndices.push(...grade.missedIndices);
+      roundDetails = {
+        missedDegrees: grade.missedDegrees,
+        testedDegrees: grade.testedDegrees,
+        mode: this.melody.mode,
+      };
     }
 
     const accuracy = totalCount > 0 ? correctCount / totalCount : 1;
     const wasMastered = isLevelMastered(this.progress, this.level.id);
 
-    this.progress = recordRoundResult(this.progress, this.level.id, accuracy);
+    this.progress = recordRoundResult(this.progress, this.level.id, accuracy, roundDetails);
     saveProgress(this.progress);
 
     const nowMastered = isLevelMastered(this.progress, this.level.id);
@@ -1130,6 +1486,8 @@ class TonicApp {
 
     this.audio.stopMelody();
     this.playingIndex = -1;
+    this.playingPass = null;
+    this.hideResolutionStrip();
 
     this.el.inputZone.classList.add('hidden');
     this.el.feedbackPanel.classList.remove('hidden');
@@ -1147,6 +1505,8 @@ class TonicApp {
   renderFeedbackPanel() {
     const { correctCount, totalCount, accuracy, missedIndices } = this.lastResult;
     const isPerfect = accuracy >= 0.999;
+    const task = this.level.taskType;
+    const isTranscribe = task === 'transcribe' || task === 'root-then-transcribe';
 
     this.el.feedbackBadge.className = `feedback-badge${isPerfect ? '' : accuracy >= 0.6 ? ' partial' : ' missed'}`;
     this.el.feedbackBadge.textContent = isPerfect
@@ -1155,24 +1515,45 @@ class TonicApp {
         ? 'Close'
         : 'Keep Listening';
 
-    const unit = this.level.taskType === 'contour'
-      ? 'steps'
-      : this.level.taskType === 'find-root'
-        ? 'tonic matches'
-        : 'notes';
+    let detailUnit = 'notes';
+    if (task === 'contour') {
+      detailUnit = 'steps';
+    } else if (task === 'find-root') {
+      const hasTonics = this.melody.notes.some((nt) => nt.degree === 1);
+      detailUnit = !hasTonics && this.noOnesSelected ? 'no-1s match' : 'tonic matches';
+    }
 
-    this.el.feedbackDetail.textContent = `${correctCount}/${totalCount} ${unit} · ${getKeyName(this.tonicMidi, this.melody.mode)}`;
+    this.el.feedbackDetail.textContent = `${correctCount}/${totalCount} ${detailUnit} · ${getKeyName(this.tonicMidi, this.melody.mode)}`;
 
-    // Insight copy
+    // Post-check hint above slots
+    if (missedIndices.length > 0) {
+      this.el.postCheckHint.textContent = task === 'contour'
+        ? 'Tap any dot or note card to hear it — missed steps resolve → 1.'
+        : 'Tap any note card to hear it — missed notes resolve → 1.';
+    } else {
+      this.el.postCheckHint.textContent = 'Tap any note card or dot to hear its pitch again.';
+    }
+    this.el.postCheckHint.classList.remove('hidden');
+
+    // Insight copy (plus octave marker explanation when applicable)
     const titlePrefix = this.melody.isFamiliar
       ? `<strong>${this.melody.title}</strong> (${this.melody.composer}) — `
       : '<strong>Musical note</strong> — ';
+    const hasOctaveShifts = task !== 'contour' && this.melody.notes.some((nt) => (nt.octave || 0) !== 0);
+    const octaveNote = hasOctaveShifts
+      ? ' Arrows (↓/↑) mark notes in lower or higher octaves.'
+      : '';
     const tipSuffix = missedIndices.length > 0
       ? ' Tap any red note or <em>Resolve Missed → 1</em> to hear how it pulls home.'
       : '';
-    this.el.feedbackInsight.innerHTML = `${titlePrefix}${this.melody.insight}${tipSuffix}`;
+    this.el.feedbackInsight.innerHTML = `${titlePrefix}${this.melody.insight}${octaveNote}${tipSuffix}`;
 
+    // Comparative playback + resolve controls
+    const showCompare = isTranscribe && missedIndices.length > 0;
+    this.el.hearYoursBtn.classList.toggle('hidden', !showCompare);
+    this.el.hearActualBtn.classList.toggle('hidden', !showCompare);
     this.el.resolveMissedBtn.classList.toggle('hidden', missedIndices.length === 0);
+    this.renderTransport();
 
     // Level mastery banner
     if (this.newlyMasteredLevelId) {
@@ -1197,32 +1578,40 @@ class TonicApp {
     const path = getResolutionPath(note.degree, note.octave, mode);
     const pathText = path.map((s) => formatDegree(s.degree, mode, s.octave, true)).join(' → ');
 
-    this.el.resolutionStrip.textContent = `Note #${noteIndex + 1} resolves home: ${pathText}`;
-    this.el.resolutionStrip.classList.remove('hidden');
+    this.showStatusToast(`Note #${noteIndex + 1} resolves home: ${pathText}`);
 
     this.audio.playResolution(this.tonicMidi, note.degree, note.octave, mode, (step) => {
       if (!step) {
-        setTimeout(() => this.hideResolutionStrip(), 900);
+        this.toastTimer = setTimeout(() => this.hideResolutionStrip(), 900);
       }
     });
   }
 
   hideResolutionStrip() {
+    if (this.toastTimer) {
+      clearTimeout(this.toastTimer);
+      this.toastTimer = null;
+    }
     this.el.resolutionStrip.classList.add('hidden');
+    this.el.resolutionStrip.classList.remove('info');
   }
 
   // =========================================================================
-  // Scale Degree Colors Reference Modal
+  // Degree Guide Reference Modal
   // =========================================================================
 
   openColorsModal() {
     this.audio.stopMelody();
+    this.playingIndex = -1;
+    this.playingPass = null;
+    this.lastFocusedBeforeModal = document.activeElement;
     this.modalOpen = true;
     this.modalMode = this.melody?.mode || 'major';
     this.modalTonicMidi = 60;
     this.modalDroneOn = this.audio.droneActive;
     this.el.colorsModal.classList.remove('hidden');
     this.renderColorsModal();
+    this.el.colorsCloseBtn.focus();
   }
 
   closeColorsModal() {
@@ -1234,29 +1623,66 @@ class TonicApp {
       this.audio.stopDrone();
     }
     this.renderTransport();
+    if (this.lastFocusedBeforeModal && typeof this.lastFocusedBeforeModal.focus === 'function') {
+      this.lastFocusedBeforeModal.focus();
+    }
+    this.lastFocusedBeforeModal = null;
+  }
+
+  getModalFocusableElements() {
+    return Array.from(
+      this.el.colorsModal.querySelectorAll(
+        'button:not(:disabled), [href], input:not(:disabled), [tabindex]:not([tabindex="-1"])'
+      )
+    );
   }
 
   renderColorsModal() {
     this.el.refModeBtns.forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.refMode === this.modalMode);
+      const active = btn.dataset.refMode === this.modalMode;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
     });
     this.el.modalDroneBtn.classList.toggle('active', this.modalDroneOn);
+    this.el.modalDroneBtn.setAttribute('aria-pressed', String(this.modalDroneOn));
+    if (this.el.modalKeyPill) {
+      this.el.modalKeyPill.textContent = getKeyName(this.modalTonicMidi, this.modalMode);
+    }
 
     const labels = DEGREE_LABELS[this.modalMode];
     const colors = DEGREE_COLORS[this.modalMode];
+    const weakSummary = getWeakestDegreesSummary(this.progress, this.modalMode, 3);
+    const weakDegrees = new Set(weakSummary.map((item) => item.degree));
+
+    if (this.el.modalFocusBanner) {
+      if (weakSummary.length > 0) {
+        const list = weakSummary
+          .map((w) => `${labels[w.degree]} (${Math.round(w.accuracy * 100)}%)`)
+          .join(' · ');
+        this.el.modalFocusBanner.textContent = `Focus areas in ${this.modalMode}: ${list}`;
+        this.el.modalFocusBanner.classList.remove('hidden');
+      } else {
+        this.el.modalFocusBanner.classList.add('hidden');
+      }
+    }
+
     this.el.colorList.innerHTML = '';
 
     for (let deg = 1; deg <= 7; deg++) {
+      const isFocus = weakDegrees.has(deg);
       const row = document.createElement('div');
-      row.className = 'color-row';
+      row.className = `color-row${isFocus ? ' is-focus' : ''}`;
       row.innerHTML = `
         <span class="color-deg">${labels[deg]}</span>
         <div class="color-info">
-          <span class="color-name">${colors[deg].name}</span>
+          <div class="color-name-row">
+            <span class="color-name">${colors[deg].name}</span>
+            ${isFocus ? '<span class="color-focus-badge">Focus</span>' : ''}
+          </div>
           <span class="color-desc">${colors[deg].hint}</span>
         </div>
-        <button type="button" class="btn-subtle" data-action="play">Play</button>
-        <button type="button" class="btn-subtle" data-action="resolve">${deg === 1 ? 'Home' : 'Resolve → 1'}</button>
+        <button type="button" class="btn-subtle" data-action="play" aria-label="Play degree ${labels[deg]}">Play</button>
+        <button type="button" class="btn-subtle" data-action="resolve" aria-label="Resolve degree ${labels[deg]} to 1">${deg === 1 ? 'Home' : 'Resolve → 1'}</button>
       `;
 
       row.querySelector('[data-action="play"]').addEventListener('click', () => {
@@ -1288,10 +1714,37 @@ class TonicApp {
       return;
     }
 
-    if (this.modalOpen) return;
+    if (this.modalOpen) {
+      if (e.key === 'Tab') {
+        const focusables = this.getModalFocusableElements();
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+        return;
+      }
 
-    // Spacebar: Play / Stop
+      if (/^[1-7]$/.test(e.key)) {
+        e.preventDefault();
+        const deg = Number(e.key);
+        const midi = degreeToMidi(this.modalTonicMidi, deg, 0, this.modalMode);
+        this.audio.playSingleNote(midi, 0.85, 0.76);
+      }
+      return;
+    }
+
+    // Spacebar: Play / Stop (unless focused on an interactive button other than Play)
     if (e.code === 'Space') {
+      const activeTag = document.activeElement?.tagName;
+      if (activeTag === 'BUTTON' && document.activeElement !== this.el.playBtn) {
+        return;
+      }
       e.preventDefault();
       this.togglePlay();
       return;
@@ -1319,12 +1772,22 @@ class TonicApp {
       this.audio.playTonicAnchor(this.tonicMidi, this.melody.mode);
       return;
     }
+    if (key === 'g') {
+      e.preventDefault();
+      this.openColorsModal();
+      return;
+    }
 
     if (e.key === 'Enter') {
-      e.preventDefault();
       if (this.submitted) {
+        const activeBtn = document.activeElement;
+        if (activeBtn && activeBtn.tagName === 'BUTTON' && activeBtn !== this.el.nextBtn) {
+          return;
+        }
+        e.preventDefault();
         this.loadNewMelody({ autoplay: true });
       } else if (!this.el.checkBtn.disabled) {
+        e.preventDefault();
         this.handlePrimarySubmit();
       }
       return;
@@ -1339,6 +1802,12 @@ class TonicApp {
     }
 
     const task = this.level.taskType;
+
+    if (task === 'find-root' && key === 'n') {
+      e.preventDefault();
+      this.toggleNoOnes();
+      return;
+    }
 
     // Contour arrow shortcuts
     if (task === 'contour') {
