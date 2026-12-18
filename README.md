@@ -14,9 +14,9 @@ A minimalist, zero-dependency web app for training **functional relative pitch**
   8. **Full Natural Minor (`1–♭7`)** — unassisted longer minor melodies with tender `♭6` and modal `♭7`
 - **118 Curated Familiar Tunes & Adaptive Fresh Phrases**: Toggle between `Familiar`, `Mixed`, and `Fresh` phrases, with subtle adaptive re-exposure on scale degrees you miss most.
 - **Comparative Post-Check Listening**: Side-by-side **Hear Yours** vs **Hear Actual** playback, clickable pitch-contour dots, and step-by-step **Resolve → `1`** feedback.
-- **Audiation & Key Control**: Toggle `Title: Hidden` / `Title: Shown` on familiar tunes to audiate before listening, and lock or randomize the key per round.
+- **Audiation & Key Control**: Toggle `Title` on familiar tunes to audiate before listening, and lock or randomize the key per round.
 - **Interactive Degree Guide**: Audition any scale degree over a reference drone, inspect your focus areas, and use `1–7` keyboard shortcuts.
-- **Two-Layer Progress Monitor (`P`)**: Track clean-round milestones directly on the stage card, or open the Progress dashboard for KPIs, a 20-round accuracy trend, a Major/Minor scale-degree ear profile, and 8-level mastery navigation.
+- **Tactile iPhone-First UI**: Double-tap zoom disabled (`touch-action: manipulation` + rapid-tap guard), a clean **Main Menu** combining Progress KPIs (with expandable 20-round trend & ear profile) and the 8-level chooser grid, zero UI explanation clutter or `<kbd>` badges, a **4 + 3** mobile scale-degree pad, and a persistent **right-thumb bottom dock** (`Play` + `Check` / `Next →`).
 - **Warm Web Audio Engine**: Felt-piano synthesis, breathing tonic drone, loop mode, and tempo control (`0.75×`, `1.0×`, `1.2×`).
 
 ## Local Development
