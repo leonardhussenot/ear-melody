@@ -37,6 +37,7 @@ export function createEmptyProgress() {
     };
   }
   return {
+    schemaVersion: 2,
     currentLevelId: 1,
     streak: 0,
     bestStreak: 0,
@@ -65,22 +66,52 @@ export function loadProgress(storage = typeof localStorage !== 'undefined' ? loc
     const raw = storage.getItem(STORAGE_KEY);
     if (!raw) return base;
     const parsed = JSON.parse(raw);
+
+    // Safe v1 -> v2 migration: insert new Level 3 (1 · 5) and shift old L3..L8 -> L4..L9
+    const isV1 = !parsed.schemaVersion || parsed.schemaVersion < 2;
+    let levels = { ...base.levels };
+    let currentLevelId = parsed.currentLevelId ?? 1;
+    let history = Array.isArray(parsed.history) ? parsed.history.slice(-MAX_HISTORY) : [];
+
+    if (isV1 && parsed.levels) {
+      if (parsed.levels[1]) levels[1] = parsed.levels[1];
+      if (parsed.levels[2]) levels[2] = parsed.levels[2];
+      levels[3] = { attempts: 0, perfect: 0, recentScores: [] };
+      for (let k = 3; k <= 8; k++) {
+        if (parsed.levels[k]) {
+          levels[k + 1] = parsed.levels[k];
+        }
+      }
+      if (currentLevelId >= 3) {
+        const hadOldL3Perfect = (parsed.levels[3]?.perfect || 0) > 0;
+        if (currentLevelId === 3 && !hadOldL3Perfect) {
+          currentLevelId = 3; // Land right on the new 1 · 5 bridge level
+        } else {
+          currentLevelId = Math.min(LEVELS.length, currentLevelId + 1);
+        }
+      }
+      history = history.map((item) => (
+        item && item.levelId >= 3 ? { ...item, levelId: Math.min(LEVELS.length, item.levelId + 1) } : item
+      ));
+    } else if (parsed.levels) {
+      levels = { ...base.levels, ...parsed.levels };
+    }
+
     return {
       ...base,
       ...parsed,
+      schemaVersion: 2,
+      currentLevelId,
       settings: {
         ...base.settings,
         ...(parsed.settings || {}),
       },
-      levels: {
-        ...base.levels,
-        ...(parsed.levels || {}),
-      },
+      levels,
       degreeStats: {
         major: mergeDegreeMap(base.degreeStats.major, parsed.degreeStats?.major),
         minor: mergeDegreeMap(base.degreeStats.minor, parsed.degreeStats?.minor),
       },
-      history: Array.isArray(parsed.history) ? parsed.history.slice(-MAX_HISTORY) : [],
+      history,
     };
   } catch {
     return base;

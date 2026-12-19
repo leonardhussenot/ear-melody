@@ -29,24 +29,33 @@ import {
   recordRoundResult,
 } from '../src/progress.js';
 
-test('levels: 8-level curriculum covers major and two-stage minor progression', () => {
-  assert.equal(LEVELS.length, 8);
+test('levels: 9-level curriculum includes 1·5 bridge and two-stage minor progression', () => {
+  assert.equal(LEVELS.length, 9);
   assert.deepEqual(
     LEVELS.map((l) => l.id),
-    [1, 2, 3, 4, 5, 6, 7, 8]
+    [1, 2, 3, 4, 5, 6, 7, 8, 9]
   );
 
-  const l7 = getLevelById(7);
-  assert.equal(l7.slug, 'minor-pentachord');
-  assert.equal(l7.mode, 'minor');
-  assert.deepEqual(l7.allowedDegrees, [1, 2, 3, 4, 5]);
-  assert.equal(l7.defaultDrone, true);
+  const l3 = getLevelById(3);
+  assert.equal(l3.slug, 'home-vs-open');
+  assert.deepEqual(l3.allowedDegrees, [1, 5]);
+  assert.equal(l3.defaultDrone, true);
+
+  const l4 = getLevelById(4);
+  assert.equal(l4.slug, 'core-pillars');
+  assert.deepEqual(l4.allowedDegrees, [1, 3, 5]);
 
   const l8 = getLevelById(8);
-  assert.equal(l8.slug, 'minor-mode');
+  assert.equal(l8.slug, 'minor-pentachord');
   assert.equal(l8.mode, 'minor');
-  assert.deepEqual(l8.allowedDegrees, [1, 2, 3, 4, 5, 6, 7]);
-  assert.equal(l8.defaultDrone, false);
+  assert.deepEqual(l8.allowedDegrees, [1, 2, 3, 4, 5]);
+  assert.equal(l8.defaultDrone, true);
+
+  const l9 = getLevelById(9);
+  assert.equal(l9.slug, 'minor-mode');
+  assert.equal(l9.mode, 'minor');
+  assert.deepEqual(l9.allowedDegrees, [1, 2, 3, 4, 5, 6, 7]);
+  assert.equal(l9.defaultDrone, false);
 });
 
 test('theory: midiToFreq and degreeToMidi are accurate in major and minor', () => {
@@ -91,7 +100,7 @@ test('theory: deriveContourFromHeights respects snap tolerance and direction', (
   assert.deepEqual(deriveContourFromHeights([0.5, 0.48], 0.015), ['down']);
 });
 
-test('theory: resolution paths always terminate on tonic 1', () => {
+test('theory: resolution paths always terminate on tonic 1 with stepwise 5 staircase', () => {
   for (const mode of ['major', 'minor']) {
     for (let deg = 1; deg <= 7; deg++) {
       const path = getResolutionPath(deg, 0, mode);
@@ -99,6 +108,14 @@ test('theory: resolution paths always terminate on tonic 1', () => {
       assert.equal(path[0].degree, deg);
       assert.equal(path[path.length - 1].degree, 1);
     }
+    assert.deepEqual(
+      getResolutionPath(5, 0, mode).map((s) => s.degree),
+      [5, 4, 3, 2, 1]
+    );
+    assert.deepEqual(
+      getResolutionPath(5, -1, mode).map((s) => [s.degree, s.octave]),
+      [[5, -1], [6, -1], [7, -1], [1, 0]]
+    );
   }
 });
 
@@ -158,13 +175,17 @@ test('theory: gradeDegreeAttempt performs octave-agnostic grading and reports mi
   assert.equal(grade.perSlot[2].isCorrect, false);
 });
 
-test('melodies: 118-melody library satisfies all 8 level constraints and stays <= 9 notes', () => {
-  assert.equal(FAMILIAR_MELODIES.length, 118);
+test('melodies: 130-melody library satisfies all 9 level constraints and stays <= 9 notes', () => {
+  assert.equal(FAMILIAR_MELODIES.length, 130);
 
   const ids = new Set();
+  const seqs = new Set();
   for (const melody of FAMILIAR_MELODIES) {
     assert.ok(!ids.has(melody.id), `Duplicate melody id: ${melody.id}`);
     ids.add(melody.id);
+    const seqKey = `${melody.mode}:${melody.notes.map((nt) => nt.degree).join('-')}`;
+    assert.ok(!seqs.has(seqKey), `Duplicate melody sequence for ${melody.id}: ${seqKey}`);
+    seqs.add(seqKey);
     assert.ok(melody.notes.length >= 4 && melody.notes.length <= 9, `${melody.id} length ${melody.notes.length} out of range`);
 
     for (const lvlId of melody.levels) {
@@ -178,6 +199,11 @@ test('melodies: 118-melody library satisfies all 8 level constraints and stays <
             `${melody.id} has degree ${nt.degree} not allowed in level ${lvlId}`
           );
         }
+      }
+
+      if (lvl.slug === 'home-vs-open') {
+        assert.ok(melody.notes.some((nt) => nt.degree === 1), 'L3 familiar melody must contain 1');
+        assert.ok(melody.notes.some((nt) => nt.degree === 5), 'L3 familiar melody must contain 5');
       }
 
       if (lvl.taskType === 'find-root' || lvl.taskType === 'root-then-transcribe') {
@@ -220,6 +246,11 @@ test('generator: fresh melodies respect level degree pools, lengths, tonic rules
         assert.ok(nt.beats > 0);
       }
 
+      if (lvl.slug === 'home-vs-open') {
+        assert.ok(m.notes.some((nt) => nt.degree === 1), 'L3 fresh melody must contain 1');
+        assert.ok(m.notes.some((nt) => nt.degree === 5), 'L3 fresh melody must contain 5');
+      }
+
       if (lvl.taskType === 'find-root' || lvl.taskType === 'root-then-transcribe') {
         assert.ok(m.notes.some((nt) => nt.degree === 1), `Level ${lvl.id} fresh melody missing tonic 1`);
       }
@@ -252,11 +283,11 @@ test('generator: pickMelodyForLevel respects source selector and adaptive progre
   // Adaptive 'mixed' mode works cleanly at both low and high mastery
   let mastered = createEmptyProgress();
   for (let i = 0; i < 6; i++) {
-    mastered = recordRoundResult(mastered, 5, 1.0, { mode: 'major' });
+    mastered = recordRoundResult(mastered, 6, 1.0, { mode: 'major' });
   }
-  assert.ok(getLevelMastery(mastered, 5) >= 60);
-  const lowMixed = pickMelodyForLevel(5, 'mixed', [], { progress: createEmptyProgress() });
-  const highMixed = pickMelodyForLevel(5, 'mixed', [], { progress: mastered });
+  assert.ok(getLevelMastery(mastered, 6) >= 60);
+  const lowMixed = pickMelodyForLevel(6, 'mixed', [], { progress: createEmptyProgress() });
+  const highMixed = pickMelodyForLevel(6, 'mixed', [], { progress: mastered });
   assert.equal(lowMixed.mode, 'major');
   assert.equal(highMixed.mode, 'major');
 });
@@ -299,25 +330,35 @@ test('progress: per-mode degreeStats, adaptive weights, weakest summary, and v1 
   assert.equal(weakest[0].degree, 6);
   assert.equal(weakest[0].missed, 2);
 
-  // Backwards-compatible v1 storage migration without degreeStats or level 8
+  // Backwards-compatible v1 -> v2 migration (inserts new L3 1·5, shifts old L3..L8 -> L4..L9)
   const legacySave = {
-    currentLevelId: 5,
+    currentLevelId: 3,
     streak: 2,
     bestStreak: 4,
     totalCompleted: 12,
     settings: { source: 'familiar' },
-    levels: { 1: { attempts: 5, perfect: 5, recentScores: [1, 1, 1, 1, 1] } },
+    levels: {
+      1: { attempts: 5, perfect: 5, recentScores: [1, 1, 1, 1, 1] },
+      3: { attempts: 2, perfect: 0, recentScores: [0.5, 0.5] },
+      5: { attempts: 4, perfect: 2, recentScores: [0.8, 1] },
+    },
+    history: [{ ts: 1, levelId: 5, accuracy: 0.8, mode: 'major', title: 'Old L5' }],
   };
   const mockStorage = {
     getItem: () => JSON.stringify(legacySave),
   };
   const migrated = loadProgress(mockStorage);
-  assert.equal(migrated.currentLevelId, 5);
+  assert.equal(migrated.schemaVersion, 2);
+  assert.equal(migrated.currentLevelId, 3); // 0 perfect on old L3 lands on new L3 bridge
   assert.equal(migrated.settings.source, 'familiar');
-  assert.equal(migrated.levels[8].attempts, 0);
+  assert.equal(migrated.levels[1].perfect, 5);
+  assert.equal(migrated.levels[3].attempts, 0);
+  assert.equal(migrated.levels[4].attempts, 2);
+  assert.equal(migrated.levels[6].perfect, 2);
+  assert.equal(migrated.levels[9].attempts, 0);
+  assert.equal(migrated.history[0].levelId, 6);
   assert.equal(migrated.degreeStats.major[6].missed, 0);
   assert.equal(migrated.degreeStats.minor[3].seen, 0);
-  assert.deepEqual(migrated.history, []);
 });
 
 test('progress: history capping (40) and getProgressOverview metrics', () => {
@@ -327,8 +368,8 @@ test('progress: history capping (40) and getProgressOverview metrics', () => {
   assert.equal(emptyOverview.overallAccuracy, null);
   assert.equal(emptyOverview.todayCount, 0);
   assert.equal(emptyOverview.masteredCount, 0);
-  assert.equal(emptyOverview.totalLevels, 8);
-  assert.equal(emptyOverview.levelRows.length, 8);
+  assert.equal(emptyOverview.totalLevels, 9);
+  assert.equal(emptyOverview.levelRows.length, 9);
   assert.equal(emptyOverview.recentHistory.length, 0);
 
   const nowTs = new Date(2026, 5, 15, 14, 0, 0).getTime();

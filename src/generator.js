@@ -73,13 +73,16 @@ function buildPitchPool(level) {
   for (const degree of level.allowedDegrees) {
     pool.push({ degree, octave: 0 });
   }
-  // Allow lower 5↓ / 7↓ / 6↓ or upper 1↑ in higher levels for musical realism
-  if (level.id >= 5) {
+  // Allow lower 5↓ / 7↓ / upper 1↑ in higher levels for musical realism
+  if (level.allowedDegrees.length >= 7) {
     if (level.allowedDegrees.includes(5)) pool.push({ degree: 5, octave: -1 });
     if (level.allowedDegrees.includes(7)) pool.push({ degree: 7, octave: -1 });
     if (level.allowedDegrees.includes(1)) pool.push({ degree: 1, octave: 1 });
-  }
-  if (level.id === 3) {
+  } else if (level.slug === 'home-vs-open') {
+    // Allow low 5↓ pickups and high 1↑ octave fanfares in pure 1·5 phrases
+    pool.push({ degree: 5, octave: -1 });
+    pool.push({ degree: 1, octave: 1 });
+  } else if (level.slug === 'core-pillars') {
     // Allow low 5↓ in triad fanfares occasionally
     pool.push({ degree: 5, octave: -1 });
   }
@@ -106,8 +109,8 @@ export function generateFreshMelody(levelId, options = {}) {
 
   // Determine strong starting notes (mostly 1, 3, or 5, or low 5 pickup)
   const startPool = pool.filter((p) => {
-    if (level.id === 1) return [1, 3, 5].includes(p.degree) && p.octave === 0;
-    if (level.id === 6) return [1, 3, 5].includes(p.degree);
+    if (level.taskType === 'find-root') return [1, 3, 5].includes(p.degree) && p.octave === 0;
+    if (level.taskType === 'root-then-transcribe') return [1, 3, 5].includes(p.degree);
     return [1, 3, 5].includes(p.degree) && p.octave >= -1 && p.octave <= 0;
   });
 
@@ -164,10 +167,10 @@ export function generateFreshMelody(levelId, options = {}) {
         voiceWeight = 2.5;
       } else if (dist <= 9) {
         // Fifth / sixth leaps (6–9 semitones)
-        voiceWeight = level.id >= 5 ? 1.1 : 0.7;
+        voiceWeight = level.allowedDegrees.length >= 7 || level.slug === 'home-vs-open' ? 1.1 : 0.7;
       } else {
         // Wide octave leaps rare
-        voiceWeight = level.id >= 6 && dist === 12 ? 0.45 : 0.12;
+        voiceWeight = !level.defaultDrone && dist === 12 ? 0.45 : 0.12;
       }
 
       if (!degreeWeights) return voiceWeight;
@@ -187,7 +190,18 @@ export function generateFreshMelody(levelId, options = {}) {
     current = next;
   }
 
-  // Guarantee Level 1 & Level 6 always contain at least one tonic (1)
+  // Guarantee Level 3 (1 · 5 bridge) always contrasts both 1 and 5
+  if (level.slug === 'home-vs-open') {
+    if (!notes.some((nt) => nt.degree === 1)) {
+      notes[notes.length - 1] = { degree: 1, octave: 0, beats: beats[beats.length - 1] };
+    }
+    if (!notes.some((nt) => nt.degree === 5)) {
+      const targetIdx = notes.length > 2 ? 1 : 0;
+      notes[targetIdx] = { degree: 5, octave: 0, beats: beats[targetIdx] };
+    }
+  }
+
+  // Guarantee Level 1 & Root+Ear always contain at least one tonic (1)
   if ((level.taskType === 'find-root' || level.taskType === 'root-then-transcribe') && !notes.some((nt) => nt.degree === 1)) {
     notes[notes.length - 1] = { degree: 1, octave: 0, beats: beats[beats.length - 1] };
   }

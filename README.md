@@ -3,16 +3,17 @@
 A minimalist, zero-dependency web app for training **functional relative pitch** and **melodic transcription** through real musical phrases.
 
 ## Features
-- **8-level progressive ladder**:
-  1. **Find Home (`1`)** — extractive listening over a tonic drone (supports one, several, or **No 1s in melody**)
+- **9-level progressive ladder**:
+  1. **Find Home (`1`)** — extractive listening over a pure tonic drone (supports one, several, or **No 1s**)
   2. **Melodic Contour** — drag dots directly on the touch canvas with magnetic snap to neighbors (`↑`, `→`, `↓`) and tap Dot 1 to hear the starting pitch
-  3. **Core Pillars (`1 · 3 · 5`)** — unified constructive canvas: optionally sketch contour, pin `1` (Home) with a dashed horizon line, and fill `1 / 3 / 5` in any order
-  4. **Pentachord (`1–5`)** — add stepwise pulls (`2`, `4`) on the unified constructive canvas
-  5. **Full Major (`1–7`)** — full major scale with ghost contour comparison and resolution feedback on misses
-  6. **Root + Ear (No Drone)** — same unified constructive canvas with an optional **`Check 1`** pill to confirm your Home anchor before filling the rest
-  7. **Minor Core (`1–5` over Drone)** — internalize dark `♭3` in do-based minor (`1, 2, ♭3, 4, 5`)
-  8. **Full Natural Minor (`1–♭7`)** — unassisted longer minor melodies with tender `♭6`, modal `♭7`, and optional **`Check 1`** helper
-- **118 Curated Familiar Tunes & Adaptive Fresh Phrases**: Automatically interleaves familiar tunes and newly generated phrases (60% familiar early on to anchor scale-degree colors, shifting to 55% fresh once mastery hits 60%+) with gentle adaptive re-exposure on degrees you miss most.
+  3. **Home vs. Open (`1 · 5`)** — isolate the core tonic/dominant contrast (grounded period `1` vs. suspended question `5`) over a pure `1` drone
+  4. **Core Pillars (`1 · 3 · 5`)** — unified constructive canvas: optionally sketch contour, pin `1` with a dashed horizon line, and fill `1 / 3 / 5` in any order
+  5. **Pentachord (`1–5`)** — add stepwise pulls (`2`, `4`) on the unified constructive canvas
+  6. **Full Major (`1–7`)** — full major scale with ghost contour comparison and stepwise resolution feedback on misses (`5 → 4 → 3 → 2 → 1`)
+  7. **Root + Ear (No Drone)** — same unified constructive canvas with an optional **`Check 1`** pill to confirm your Home anchor before filling the rest
+  8. **Minor Core (`1–5` over Drone)** — internalize dark `♭3` in do-based minor (`1, 2, ♭3, 4, 5`)
+  9. **Full Natural Minor (`1–♭7`)** — unassisted longer minor melodies with tender `♭6`, modal `♭7`, and optional **`Check 1`** helper
+- **130 Curated Familiar Tunes & Adaptive Fresh Phrases**: Automatically interleaves familiar tunes and newly generated phrases (60% familiar early on to anchor scale-degree colors, shifting to 55% fresh once mastery hits 60%+) with gentle adaptive re-exposure on degrees you miss most.
 - **Comparative Post-Check Listening**: Side-by-side **Hear Yours** vs **Hear Actual** playback, clickable pitch-contour dots, and step-by-step **Resolve → `1`** feedback.
 - **Audiation & Key Control**: Toggle `Title` on familiar tunes to audiate before listening, and lock or randomize the key per round.
 - **Interactive Degree Guide**: Audition any scale degree over a reference drone, inspect your focus areas, and use `1–7` keyboard shortcuts.

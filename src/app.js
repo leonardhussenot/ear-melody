@@ -37,12 +37,13 @@ const DRAG_THRESHOLD_PX = 5;
 const LEVEL_TAGS = {
   1: 'Tap 1s · Drone',
   2: 'Drag contour line',
-  3: 'Triad · 1 3 5',
-  4: 'Stepwise · 1–5',
-  5: 'Full major · 1–7',
-  6: 'No drone · Check 1',
-  7: 'Minor + drone',
-  8: 'Full minor · solo',
+  3: 'Home vs Open',
+  4: 'Triad · 1 3 5',
+  5: 'Stepwise · 1–5',
+  6: 'Full major · 1–7',
+  7: 'No drone · Check 1',
+  8: 'Minor + drone',
+  9: 'Full minor · solo',
 };
 
 class TonicApp {

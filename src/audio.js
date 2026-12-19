@@ -170,16 +170,14 @@ export class AudioEngine {
   }
 
   /**
-   * Play a gentle tonic reference (root + warm octave/fifth shimmer).
+   * Play a pure tonic (1) reference voiced in warm octaves (no 3 or 5 overtones
+   * competing with melody hearing on small phone speakers).
    */
-  playTonicAnchor(tonicMidi, mode = 'major') {
+  playTonicAnchor(tonicMidi) {
     const ctx = this.ensureContext();
     const t = ctx.currentTime + 0.02;
-    this.scheduleVoice(tonicMidi - 12, t, 1.15, 0.42);
-    this.scheduleVoice(tonicMidi, t + 0.02, 1.1, 0.62);
-    const third = mode === 'minor' ? 3 : 4;
-    this.scheduleVoice(tonicMidi + third, t + 0.05, 0.95, 0.28);
-    this.scheduleVoice(tonicMidi + 7, t + 0.07, 0.95, 0.3);
+    this.scheduleVoice(tonicMidi - 12, t, 1.1, 0.38);
+    this.scheduleVoice(tonicMidi, t + 0.015, 1.15, 0.76);
   }
 
   /**
@@ -333,17 +331,17 @@ export class AudioEngine {
     this.droneVolume = volume;
     this.droneActive = true;
 
-    // Smoothly retune existing drone if already running
+    // Smoothly retune existing drone if already running (pure 1 octaves — no 5th!)
     if (this.droneNodes) {
       const now = ctx.currentTime;
       const rootFreq = midiToFreq(tonicMidi - 12);
       const subFreq = midiToFreq(tonicMidi - 24);
-      const fifthFreq = midiToFreq(tonicMidi - 5);
+      const midFreq = midiToFreq(tonicMidi);
 
       this.droneNodes.oscMainA.frequency.setTargetAtTime(rootFreq, now, 0.08);
       this.droneNodes.oscMainB.frequency.setTargetAtTime(rootFreq, now, 0.08);
       this.droneNodes.oscSub.frequency.setTargetAtTime(subFreq, now, 0.08);
-      this.droneNodes.oscFifth.frequency.setTargetAtTime(fifthFreq, now, 0.08);
+      this.droneNodes.oscMid.frequency.setTargetAtTime(midFreq, now, 0.08);
       this.droneNodes.master.gain.setTargetAtTime(volume, now, 0.18);
       return;
     }
@@ -351,11 +349,11 @@ export class AudioEngine {
     const now = ctx.currentTime;
     const rootFreq = midiToFreq(tonicMidi - 12);
     const subFreq = midiToFreq(tonicMidi - 24);
-    const fifthFreq = midiToFreq(tonicMidi - 5);
+    const midFreq = midiToFreq(tonicMidi);
 
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.value = 390;
+    filter.frequency.value = 410;
     filter.Q.value = 0.7;
 
     // Gentle breathing modulation on the drone filter
@@ -370,29 +368,30 @@ export class AudioEngine {
     const oscMainA = ctx.createOscillator();
     oscMainA.type = 'sawtooth';
     oscMainA.frequency.value = rootFreq;
-    oscMainA.detune.value = -3.5;
+    oscMainA.detune.value = -3;
 
     const oscMainB = ctx.createOscillator();
     oscMainB.type = 'triangle';
     oscMainB.frequency.value = rootFreq;
-    oscMainB.detune.value = 3.5;
+    oscMainB.detune.value = 3;
 
     const oscSub = ctx.createOscillator();
     oscSub.type = 'sine';
     oscSub.frequency.value = subFreq;
 
-    const oscFifth = ctx.createOscillator();
-    oscFifth.type = 'sine';
-    oscFifth.frequency.value = fifthFreq;
+    // Mellow melody-register fundamental (1) so iPhone speakers project the tonic clearly
+    const oscMid = ctx.createOscillator();
+    oscMid.type = 'sine';
+    oscMid.frequency.value = midFreq;
 
     const gA = ctx.createGain();
-    gA.gain.value = 0.34;
+    gA.gain.value = 0.28;
     const gB = ctx.createGain();
     gB.gain.value = 0.38;
     const gSub = ctx.createGain();
-    gSub.gain.value = 0.24;
-    const gFifth = ctx.createGain();
-    gFifth.gain.value = 0.12;
+    gSub.gain.value = 0.18;
+    const gMid = ctx.createGain();
+    gMid.gain.value = 0.2;
 
     const droneMaster = ctx.createGain();
     droneMaster.gain.setValueAtTime(0.0001, now);
@@ -401,12 +400,12 @@ export class AudioEngine {
     oscMainA.connect(gA);
     oscMainB.connect(gB);
     oscSub.connect(gSub);
-    oscFifth.connect(gFifth);
+    oscMid.connect(gMid);
 
     gA.connect(filter);
     gB.connect(filter);
     gSub.connect(filter);
-    gFifth.connect(filter);
+    gMid.connect(filter);
 
     filter.connect(droneMaster);
     droneMaster.connect(this.masterGain);
@@ -414,14 +413,14 @@ export class AudioEngine {
     oscMainA.start(now);
     oscMainB.start(now);
     oscSub.start(now);
-    oscFifth.start(now);
+    oscMid.start(now);
     lfo.start(now);
 
     this.droneNodes = {
       oscMainA,
       oscMainB,
       oscSub,
-      oscFifth,
+      oscMid,
       lfo,
       master: droneMaster,
     };
@@ -450,7 +449,7 @@ export class AudioEngine {
         nodes.oscMainA.stop();
         nodes.oscMainB.stop();
         nodes.oscSub.stop();
-        nodes.oscFifth.stop();
+        nodes.oscMid.stop();
         nodes.lfo.stop();
         nodes.master.disconnect();
       } catch {

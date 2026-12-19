@@ -34,7 +34,7 @@ export const DEGREE_COLORS = {
     2: { name: 'Step', hint: 'Gentle pull down to 1' },
     3: { name: 'Warm', hint: 'Bright, settled major color' },
     4: { name: 'Suspend', hint: 'Half-step pull down to 3' },
-    5: { name: 'Open', hint: 'Strong pillar — balances 1' },
+    5: { name: 'Open', hint: 'Suspended & open — asks a question above 1' },
     6: { name: 'Wistful', hint: 'Soft lift — floats above 5' },
     7: { name: 'Leading', hint: 'Magnetic half-step pull up to 1' },
   },
@@ -43,7 +43,7 @@ export const DEGREE_COLORS = {
     2: { name: 'Step', hint: 'Gentle tension pulling down to 1' },
     3: { name: 'Dark', hint: 'Expressive minor color (♭3)' },
     4: { name: 'Hollow', hint: 'Pulls gently down to ♭3' },
-    5: { name: 'Open', hint: 'Strong dominant pillar' },
+    5: { name: 'Open', hint: 'Suspended & open — asks a question above 1' },
     6: { name: 'Tender', hint: 'Half-step pull down to 5 (♭6)' },
     7: { name: 'Modal', hint: 'Whole-step lift toward 1 (♭7)' },
   },
@@ -144,18 +144,24 @@ export function getResolutionPath(degree, octave = 0, mode = 'major') {
       case 2: return [{ degree: 2, octave }, { degree: 1, octave }];
       case 3: return [{ degree: 3, octave }, { degree: 2, octave }, { degree: 1, octave }];
       case 4: return [{ degree: 4, octave }, { degree: 3, octave }, { degree: 2, octave }, { degree: 1, octave }];
-      case 5: return [{ degree: 5, octave }, { degree: 1, octave }];
+      case 5:
+        return octave < 0
+          ? [{ degree: 5, octave }, { degree: 6, octave }, { degree: 7, octave }, { degree: 1, octave: octave + 1 }]
+          : [{ degree: 5, octave }, { degree: 4, octave }, { degree: 3, octave }, { degree: 2, octave }, { degree: 1, octave }];
       case 6: return [{ degree: 6, octave }, { degree: 5, octave }, { degree: 1, octave }];
       case 7: return [{ degree: 7, octave }, { degree: 1, octave: octave + 1 }];
       default: return [{ degree, octave }, { degree: 1, octave }];
     }
   }
-  // Major mode (Benbassat functional resolution paths)
+  // Major mode (Benbassat functional resolution paths, stepwise 5 staircase)
   switch (degree) {
     case 2: return [{ degree: 2, octave }, { degree: 1, octave }];
     case 3: return [{ degree: 3, octave }, { degree: 2, octave }, { degree: 1, octave }];
     case 4: return [{ degree: 4, octave }, { degree: 3, octave }, { degree: 2, octave }, { degree: 1, octave }];
-    case 5: return [{ degree: 5, octave }, { degree: 1, octave }];
+    case 5:
+      return octave < 0
+        ? [{ degree: 5, octave }, { degree: 6, octave }, { degree: 7, octave }, { degree: 1, octave: octave + 1 }]
+        : [{ degree: 5, octave }, { degree: 4, octave }, { degree: 3, octave }, { degree: 2, octave }, { degree: 1, octave }];
     case 6: return [{ degree: 6, octave }, { degree: 7, octave }, { degree: 1, octave: octave + 1 }];
     case 7: return [{ degree: 7, octave }, { degree: 1, octave: octave + 1 }];
     default: return [{ degree, octave }, { degree: 1, octave }];
