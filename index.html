@@ -158,6 +158,10 @@
           Title
         </button>
 
+        <button type="button" class="ctrl-pill hidden" id="check-home-btn" aria-label="Verify pinned 1s">
+          Check 1
+        </button>
+
         <button type="button" class="ctrl-pill ctrl-pill-skip" id="skip-btn" aria-label="Skip to next melody">
           <span>Skip</span>
         </button>
@@ -166,23 +170,10 @@
       <!-- Optional Familiar Song Title Banner (when toggled on before submit) -->
       <div class="melody-tag hidden" id="melody-tag"></div>
 
-      <!-- Slim 2-Phase Indicator (Level 6 only) -->
-      <div class="phase-bar hidden" id="phase-bar">
-        <div class="phase-step" id="phase-step-1">
-          <span class="phase-num">1</span>
-          <span>Tap Root</span>
-        </div>
-        <span class="phase-sep" aria-hidden="true">→</span>
-        <div class="phase-step" id="phase-step-2">
-          <span class="phase-num">2</span>
-          <span>Degrees</span>
-        </div>
-      </div>
-
       <!-- Visual Pitch / Contour Stage (Upper-Middle Eye Zone) -->
       <div class="stage-visual">
         <div class="contour-frame" id="contour-frame">
-          <svg class="contour-svg" id="contour-svg" viewBox="0 0 640 84" preserveAspectRatio="none" aria-label="Melodic contour and phrasing"></svg>
+          <svg class="contour-svg" id="contour-svg" viewBox="0 0 640 160" preserveAspectRatio="none" aria-label="Melodic contour and phrasing"></svg>
         </div>
 
         <div class="slots-container" id="slots-container" role="group" aria-label="Melody notes"></div>
@@ -192,29 +183,13 @@
 
       <!-- Adaptive Input Area (Middle-Lower Zone) -->
       <section class="input-zone" id="input-zone">
-        <!-- Level 1 & Level 6 Phase 1 minimal cue -->
+        <!-- Level 1 minimal cue -->
         <div class="tap-prompt hidden" id="tap-prompt">
-          <p id="tap-prompt-text">Tap <strong>1 (Home)</strong> above</p>
+          <p id="tap-prompt-text">Tap every <strong>1 (Home)</strong> above</p>
           <button type="button" class="btn-subtle toggle-pill hidden" id="no-ones-btn" aria-pressed="false">
             No 1s
           </button>
           <span class="inline-feedback hidden" id="root-try-feedback" role="status"></span>
-        </div>
-
-        <!-- Level 2: Contour Pad -->
-        <div class="contour-pad hidden" id="contour-pad">
-          <button type="button" class="pad-key contour-key" data-dir="up">
-            <span class="pad-symbol">↑</span>
-            <span class="pad-sub">Up</span>
-          </button>
-          <button type="button" class="pad-key contour-key" data-dir="same">
-            <span class="pad-symbol">→</span>
-            <span class="pad-sub">Same</span>
-          </button>
-          <button type="button" class="pad-key contour-key" data-dir="down">
-            <span class="pad-symbol">↓</span>
-            <span class="pad-sub">Down</span>
-          </button>
         </div>
 
         <!-- Levels 3-8: Tactile Scale-Degree Pad (4+3 on mobile, 7-across on desktop) -->

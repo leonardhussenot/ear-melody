@@ -17,6 +17,7 @@ import {
   buildUserAttemptNotes,
   computeContour,
   degreeToMidi,
+  deriveContourFromHeights,
   formatDegree,
   getKeyName,
   getResolutionPath,
@@ -28,14 +29,18 @@ import {
 const SPEEDS = [0.75, 1.0, 1.2];
 const SPEED_LABELS = { 0.75: '0.75×', 1: '1.0×', 1.2: '1.2×' };
 const DIR_SYMBOLS = { up: '↑', same: '→', down: '↓' };
+const SNAP_NEIGHBOR = 0.065;
+const SNAP_HOME = 0.055;
+const CONTOUR_EPS = 0.015;
+const DRAG_THRESHOLD_PX = 5;
 
 const LEVEL_TAGS = {
   1: 'Tap 1s · Drone',
-  2: 'Up / Same / Down',
-  3: 'Triad pillars',
-  4: 'Stepwise 1–5',
-  5: 'Full major scale',
-  6: 'Find 1 → Degrees',
+  2: 'Drag contour line',
+  3: 'Triad · 1 3 5',
+  4: 'Stepwise · 1–5',
+  5: 'Full major · 1–7',
+  6: 'No drone · Check 1',
   7: 'Minor + drone',
   8: 'Full minor · solo',
 };
@@ -64,15 +69,20 @@ class TonicApp {
 
     // Answering state
     this.submitted = false;
-    this.rootPhase = 'find-root'; // Level 6: 'find-root' | 'transcribe'
     this.noOnesSelected = false; // Level 1 explicit "No 1s"
-    this.lockedRootIndices = new Set();
-    this.selectedRootIndices = new Set();
-    this.contourEntries = [];
-    this.degreeEntries = [];
+    this.selectedRootIndices = new Set(); // Level 1
+    this.verifiedHomeIndices = new Set(); // L6/L8 optional "Check 1" verified tonic indices
+    this.sketchY = []; // normalized 0..1 (0 = bottom/low, 1 = top/high)
+    this.sketchTouched = false;
+    this.sketchHistory = []; // undo stack of sketchY snapshots (for L2)
+    this.contourEntries = []; // derived live in L2 from sketchY
+    this.degreeEntries = []; // L3–L8 user-entered degrees (1..7 | null)
     this.cursor = 0;
     this.lastResult = null;
     this.newlyMasteredLevelId = null;
+
+    // Pointer drag state on contour SVG
+    this.dragState = null; // { pointerId, idx, startX, startY, moved, snapToIdx, snapHomeY, snapshot }
 
     // Degree Guide modal state
     this.modalOpen = false;
@@ -87,6 +97,14 @@ class TonicApp {
     this.syncSourceControls();
     this.renderMenuView();
     this.showView('menu');
+  }
+
+  isUnifiedMode() {
+    return this.level.taskType === 'transcribe' || this.level.taskType === 'root-then-transcribe';
+  }
+
+  isAlignedMode() {
+    return this.level.taskType === 'contour' || this.isUnifiedMode();
   }
 
   cacheDom() {
@@ -133,15 +151,12 @@ class TonicApp {
       speedBtn: document.getElementById('speed-btn'),
       speedLabel: document.getElementById('speed-label'),
       titleVisBtn: document.getElementById('title-visibility-btn'),
+      checkHomeBtn: document.getElementById('check-home-btn'),
       skipBtn: document.getElementById('skip-btn'),
       melodyTag: document.getElementById('melody-tag'),
 
-      // Level 6 Phase Bar
-      phaseBar: document.getElementById('phase-bar'),
-      phaseStep1: document.getElementById('phase-step-1'),
-      phaseStep2: document.getElementById('phase-step-2'),
-
       // Visual Stage
+      contourFrame: document.getElementById('contour-frame'),
       contourSvg: document.getElementById('contour-svg'),
       slotsContainer: document.getElementById('slots-container'),
       resolutionStrip: document.getElementById('resolution-strip'),
@@ -152,8 +167,6 @@ class TonicApp {
       tapPromptText: document.getElementById('tap-prompt-text'),
       noOnesBtn: document.getElementById('no-ones-btn'),
       rootTryFeedback: document.getElementById('root-try-feedback'),
-      contourPad: document.getElementById('contour-pad'),
-      contourKeys: Array.from(document.querySelectorAll('.contour-key')),
       degreePad: document.getElementById('degree-pad'),
 
       // Post-Check Feedback
@@ -190,7 +203,7 @@ class TonicApp {
   }
 
   bindEvents() {
-    // Belt-and-suspenders iOS double-tap zoom guard while keeping native click speed
+    // Belt-and-suspenders iOS double-tap zoom guard
     window.addEventListener(
       'dblclick',
       (e) => {
@@ -200,6 +213,12 @@ class TonicApp {
       },
       { passive: false }
     );
+
+    window.addEventListener('resize', () => {
+      if (this.currentView === 'practice' && this.melody) {
+        this.renderContourSvg();
+      }
+    });
 
     // Main Menu controls
     this.el.sourceBtns.forEach((btn) => {
@@ -260,16 +279,14 @@ class TonicApp {
       saveProgress(this.progress);
       this.renderMelodyTag();
     });
+    this.el.checkHomeBtn.addEventListener('click', () => this.verifyPinnedHomes());
     this.el.skipBtn.addEventListener('click', () => this.loadNewMelody({ autoplay: false }));
 
-    // Contour SVG post-check clicks
-    this.el.contourSvg.addEventListener('click', (e) => {
-      if (!this.submitted) return;
-      const dot = e.target.closest('[data-note-idx]');
-      if (dot) {
-        this.handleSlotClick(Number(dot.dataset.noteIdx));
-      }
-    });
+    // Tactile Pointer Dragging on Contour SVG
+    this.el.contourSvg.addEventListener('pointerdown', (e) => this.handleSvgPointerDown(e));
+    this.el.contourSvg.addEventListener('pointermove', (e) => this.handleSvgPointerMove(e));
+    this.el.contourSvg.addEventListener('pointerup', (e) => this.handleSvgPointerUp(e));
+    this.el.contourSvg.addEventListener('pointercancel', (e) => this.handleSvgPointerUp(e));
     this.el.contourSvg.addEventListener('keydown', (e) => {
       if (!this.submitted) return;
       if (e.key !== 'Enter' && e.key !== ' ') return;
@@ -280,10 +297,7 @@ class TonicApp {
       }
     });
 
-    // Contour & Root inputs
-    this.el.contourKeys.forEach((btn) => {
-      btn.addEventListener('click', () => this.enterContour(btn.dataset.dir));
-    });
+    // Level 1 toggle
     this.el.noOnesBtn.addEventListener('click', () => this.toggleNoOnes());
 
     // Post-check comparison
@@ -322,7 +336,6 @@ class TonicApp {
       this.renderColorsModal();
     });
 
-    // Desktop keyboard shortcuts (silently active, zero UI clutter)
     window.addEventListener('keydown', (e) => this.handleKeyDown(e));
   }
 
@@ -357,7 +370,7 @@ class TonicApp {
   }
 
   // =========================================================================
-  // VIEW A: MAIN MENU (Progress Summary + 8-Level Grid)
+  // VIEW A: MAIN MENU
   // =========================================================================
 
   renderMenuView() {
@@ -416,7 +429,6 @@ class TonicApp {
   renderProgressDetails() {
     const overview = getProgressOverview(this.progress);
 
-    // 20-Round Accuracy Sparkline
     this.el.progressTrendMeta.textContent = `Last ${overview.recentHistory.length}`;
     this.el.progressSparkline.innerHTML = '';
     if (overview.recentHistory.length === 0) {
@@ -434,7 +446,6 @@ class TonicApp {
       }
     }
 
-    // Scale-Degree Ear Profile
     this.el.progressModeBtns.forEach((btn) => {
       const active = btn.dataset.progressMode === this.progressMode;
       btn.classList.toggle('active', active);
@@ -517,6 +528,7 @@ class TonicApp {
     this.audio.stopDrone();
     this.playingIndex = -1;
     this.playingPass = null;
+    this.dragState = null;
     this.hideResolutionStrip();
     this.renderMenuView();
     this.showView('menu');
@@ -529,6 +541,7 @@ class TonicApp {
     this.submitted = false;
     this.lastResult = null;
     this.newlyMasteredLevelId = null;
+    this.dragState = null;
     this.hideResolutionStrip();
 
     const melody = pickMelodyForLevel(
@@ -545,11 +558,13 @@ class TonicApp {
     }
 
     const n = melody.notes.length;
-    this.rootPhase = this.level.taskType === 'root-then-transcribe' ? 'find-root' : 'transcribe';
     this.noOnesSelected = false;
     this.selectedRootIndices = new Set();
-    this.lockedRootIndices = new Set();
-    this.contourEntries = Array(Math.max(0, n - 1)).fill(null);
+    this.verifiedHomeIndices = new Set();
+    this.sketchY = Array(n).fill(0.5);
+    this.sketchTouched = false;
+    this.sketchHistory = [];
+    this.contourEntries = deriveContourFromHeights(this.sketchY, CONTOUR_EPS);
     this.degreeEntries = Array(n).fill(null);
     this.cursor = 0;
 
@@ -568,7 +583,6 @@ class TonicApp {
 
     this.renderHeader();
     this.renderMilestoneDots();
-    this.renderPhaseBar();
     this.renderTransport();
     this.renderDegreePad();
     this.renderInputVisibility();
@@ -639,18 +653,6 @@ class TonicApp {
     }
   }
 
-  renderPhaseBar() {
-    const isTwoPhase = this.level.taskType === 'root-then-transcribe';
-    this.el.phaseBar.classList.toggle('hidden', !isTwoPhase);
-    if (!isTwoPhase) return;
-
-    const inRoot = this.rootPhase === 'find-root' && !this.submitted;
-    const inTranscribe = this.rootPhase === 'transcribe' && !this.submitted;
-
-    this.el.phaseStep1.className = `phase-step ${inRoot ? 'active' : 'done'}`;
-    this.el.phaseStep2.className = `phase-step ${inTranscribe ? 'active' : this.submitted ? 'done' : ''}`;
-  }
-
   renderTransport() {
     const playingActual = this.audio.isPlaying && this.playingPass !== 'yours';
     const playingYours = this.audio.isPlaying && this.playingPass === 'yours';
@@ -667,6 +669,10 @@ class TonicApp {
       this.el.hearYoursBtn.textContent = playingYours ? '■ Stop' : '▶ Yours';
       this.el.hearYoursBtn.classList.toggle('active', playingYours);
     }
+
+    // Show optional "Check 1" helper pill on no-drone transcription levels (L6 & L8)
+    const showCheckHome = this.isUnifiedMode() && !this.level.defaultDrone && !this.submitted;
+    this.el.checkHomeBtn.classList.toggle('hidden', !showCheckHome);
   }
 
   renderDegreePad() {
@@ -694,33 +700,275 @@ class TonicApp {
 
   renderInputVisibility() {
     const task = this.level.taskType;
-    const isRootSelection = task === 'find-root' || (task === 'root-then-transcribe' && this.rootPhase === 'find-root');
+    const isFindRoot = task === 'find-root';
+    const isUnified = this.isUnifiedMode();
     const isContour = task === 'contour';
-    const isTranscribe = task === 'transcribe' || (task === 'root-then-transcribe' && this.rootPhase === 'transcribe');
 
-    this.el.tapPrompt.classList.toggle('hidden', !isRootSelection);
-    this.el.contourPad.classList.toggle('hidden', !isContour);
-    this.el.degreePad.classList.toggle('hidden', !isTranscribe);
-    this.el.noOnesBtn.classList.toggle('hidden', task !== 'find-root');
+    this.el.tapPrompt.classList.toggle('hidden', !isFindRoot);
+    this.el.degreePad.classList.toggle('hidden', !isUnified);
+    this.el.noOnesBtn.classList.toggle('hidden', !isFindRoot);
 
-    if (task === 'find-root') {
+    this.el.contourFrame.classList.toggle('is-aligned', this.isAlignedMode());
+    this.el.contourFrame.classList.toggle('is-contour-mode', isContour);
+    this.el.contourFrame.classList.toggle('is-unified-mode', isUnified);
+    this.el.contourSvg.classList.toggle('draggable', this.isAlignedMode() && !this.submitted);
+
+    if (isFindRoot) {
       this.el.tapPromptText.innerHTML = 'Tap every <strong>1 (Home)</strong> above';
-      this.el.checkLabel.textContent = 'Check';
-    } else if (task === 'root-then-transcribe' && this.rootPhase === 'find-root') {
-      this.el.tapPromptText.innerHTML = 'Tap one <strong>1 (Home)</strong> above';
-      this.el.checkLabel.textContent = 'Lock 1';
-    } else {
-      this.el.checkLabel.textContent = 'Check';
+    }
+    this.el.checkLabel.textContent = 'Check';
+  }
+
+  // =========================================================================
+  // Exact 1-to-1 Column Geometry Between SVG Dots & Slot Pills
+  // =========================================================================
+
+  getAlignedGeometry(count) {
+    const rect = this.el.contourSvg.getBoundingClientRect();
+    const W = rect.width > 40 ? Math.round(rect.width) : (window.innerWidth <= 640 ? 344 : 686);
+    const H = rect.height > 40
+      ? Math.round(rect.height)
+      : this.level.taskType === 'contour'
+        ? (window.innerWidth <= 640 ? 184 : 196)
+        : (window.innerWidth <= 640 ? 144 : 156);
+    const gap = window.innerWidth <= 640 ? 3 : 5;
+    const colW = (W - gap * (count - 1)) / count;
+    const padY = 20;
+
+    const xFor = (i) => i * (colW + gap) + colW / 2;
+    const yForNorm = (normY) => H - padY - normY * (H - padY * 2);
+    const normForY = (pxY) => {
+      const clamped = Math.max(padY, Math.min(H - padY, pxY));
+      return (H - padY - clamped) / (H - padY * 2);
+    };
+
+    return { W, H, gap, colW, padY, xFor, yForNorm, normForY };
+  }
+
+  getPinnedHomeHeights() {
+    if (!this.isUnifiedMode()) return [];
+    const raw = [];
+    for (let i = 0; i < this.degreeEntries.length; i++) {
+      if (this.degreeEntries[i] === 1) {
+        const y = this.sketchY[i];
+        if (!raw.some((prev) => Math.abs(prev - y) < 0.03)) {
+          raw.push(y);
+        }
+      }
+    }
+    return raw;
+  }
+
+  // =========================================================================
+  // Pointer Dragging for Tactile Contour Sculpting (L2 & L3–L8)
+  // =========================================================================
+
+  handleSvgPointerDown(e) {
+    if (!this.melody || !this.isAlignedMode()) return;
+
+    // Post-check: tap dot to hear pitch or resolve missed note to 1
+    if (this.submitted) {
+      const dot = e.target.closest('[data-note-idx]');
+      if (dot) {
+        this.handleSlotClick(Number(dot.dataset.noteIdx));
+      }
+      return;
+    }
+
+    const rect = this.el.contourSvg.getBoundingClientRect();
+    if (rect.width <= 0) return;
+
+    const count = this.melody.notes.length;
+    const relX = e.clientX - rect.left;
+    const idx = Math.max(0, Math.min(count - 1, Math.floor((relX / rect.width) * count)));
+
+    this.dragState = {
+      pointerId: e.pointerId,
+      idx,
+      startX: e.clientX,
+      startY: e.clientY,
+      moved: false,
+      snapToIdx: null,
+      snapHomeY: null,
+      snapshot: [...this.sketchY],
+    };
+
+    try {
+      this.el.contourSvg.setPointerCapture(e.pointerId);
+    } catch {
+      // fallback if pointer capture unavailable
     }
   }
+
+  handleSvgPointerMove(e) {
+    if (!this.dragState || e.pointerId !== this.dragState.pointerId) return;
+
+    const dist = Math.hypot(e.clientX - this.dragState.startX, e.clientY - this.dragState.startY);
+    if (!this.dragState.moved) {
+      if (dist < DRAG_THRESHOLD_PX) return;
+      this.dragState.moved = true;
+      this.el.contourFrame.classList.add('is-dragging');
+      if (this.level.taskType === 'contour') {
+        this.sketchHistory.push(this.dragState.snapshot);
+        if (this.sketchHistory.length > 30) this.sketchHistory.shift();
+      }
+    }
+
+    const rect = this.el.contourSvg.getBoundingClientRect();
+    const geom = this.getAlignedGeometry(this.melody.notes.length);
+    const localY = e.clientY - rect.top;
+    let normY = geom.normForY(localY);
+
+    const idx = this.dragState.idx;
+    let snapToIdx = null;
+    let snapHomeY = null;
+
+    // 1. Magnetic snap to previous neighbor (or dot 1 if dragging dot 0) for crisp "Same"
+    const neighborIdx = idx > 0 ? idx - 1 : this.sketchY.length > 1 ? 1 : -1;
+    if (neighborIdx !== -1 && Math.abs(normY - this.sketchY[neighborIdx]) <= SNAP_NEIGHBOR) {
+      normY = this.sketchY[neighborIdx];
+      snapToIdx = neighborIdx;
+    } else if (this.isUnifiedMode()) {
+      // 2. Magnetic snap to any already-pinned golden Home (1) horizon line
+      for (let i = 0; i < this.degreeEntries.length; i++) {
+        if (i !== idx && this.degreeEntries[i] === 1 && Math.abs(normY - this.sketchY[i]) <= SNAP_HOME) {
+          normY = this.sketchY[i];
+          snapHomeY = this.sketchY[i];
+          break;
+        }
+      }
+    }
+
+    this.dragState.snapToIdx = snapToIdx;
+    this.dragState.snapHomeY = snapHomeY;
+    this.sketchY[idx] = normY;
+    this.sketchTouched = true;
+
+    if (this.level.taskType === 'contour') {
+      this.contourEntries = deriveContourFromHeights(this.sketchY, CONTOUR_EPS);
+    }
+
+    this.renderContourSvg();
+    this.renderSlots();
+    this.updateActionButtons();
+  }
+
+  handleSvgPointerUp(e) {
+    if (!this.dragState || e.pointerId !== this.dragState.pointerId) return;
+    const { idx, moved } = this.dragState;
+
+    try {
+      this.el.contourSvg.releasePointerCapture(e.pointerId);
+    } catch {
+      // already released
+    }
+
+    this.dragState = null;
+    this.el.contourFrame.classList.remove('is-dragging');
+
+    if (!moved) {
+      // Clean tap on dot: in L2 tap dot 1 to hear starting pitch; in L3-L8 focus that slot
+      if (this.level.taskType === 'contour' && idx === 0) {
+        const note = this.melody.notes[0];
+        const midi = degreeToMidi(this.tonicMidi, note.degree, note.octave, this.melody.mode);
+        this.audio.playSingleNote(midi, 0.7, 0.75);
+      } else if (this.isUnifiedMode()) {
+        this.handleSlotClick(idx);
+      }
+      return;
+    }
+
+    // Clear snap guide lines after lifting finger
+    this.renderContourSvg();
+  }
+
+  // =========================================================================
+  // Optional "Check 1" Helper (No-Drone Levels L6 & L8)
+  // =========================================================================
+
+  verifyPinnedHomes() {
+    if (this.submitted || !this.isUnifiedMode()) return;
+
+    const notes = this.melody.notes;
+    const markedOnes = [];
+    for (let i = 0; i < this.degreeEntries.length; i++) {
+      if (this.degreeEntries[i] === 1) markedOnes.push(i);
+    }
+
+    if (markedOnes.length === 0) {
+      this.showStatusToast('Mark a note as 1 first', { durationMs: 2000 });
+      return;
+    }
+
+    const hasAnyTonic = notes.some((nt) => nt.degree === 1);
+    if (!hasAnyTonic) {
+      for (const idx of markedOnes) {
+        this.degreeEntries[idx] = null;
+      }
+      this.cursor = markedOnes[0];
+      this.renderSlots();
+      this.renderContourSvg();
+      this.updateActionButtons();
+      this.showStatusToast('No 1s in this phrase — try Drone', { durationMs: 2600 });
+      return;
+    }
+
+    let newlyVerified = 0;
+    let firstVerifiedIdx = null;
+    let firstWrongIdx = null;
+
+    for (const idx of markedOnes) {
+      if (notes[idx].degree === 1) {
+        if (!this.verifiedHomeIndices.has(idx)) {
+          this.verifiedHomeIndices.add(idx);
+          newlyVerified += 1;
+        }
+        if (firstVerifiedIdx === null) firstVerifiedIdx = idx;
+      } else {
+        this.degreeEntries[idx] = null;
+        if (firstWrongIdx === null) firstWrongIdx = idx;
+      }
+    }
+
+    if (firstWrongIdx !== null) {
+      this.cursor = firstWrongIdx;
+      const wrongNote = notes[firstWrongIdx];
+      const midi = degreeToMidi(this.tonicMidi, wrongNote.degree, wrongNote.octave, this.melody.mode);
+      this.audio.playSingleNote(midi, 0.55, 0.68);
+      this.showStatusToast(`#${firstWrongIdx + 1} isn't 1 — listen for rest`, { durationMs: 2500 });
+    } else if (firstVerifiedIdx !== null) {
+      const tonicNote = notes[firstVerifiedIdx];
+      const midi = degreeToMidi(this.tonicMidi, 1, tonicNote.octave, this.melody.mode);
+      this.audio.playSingleNote(midi, 0.65, 0.74);
+      if (this.verifiedHomeIndices.has(this.cursor)) {
+        this.advanceCursorToNextOpen();
+      }
+      const msg = newlyVerified > 0
+        ? `1 ✓ confirmed at #${firstVerifiedIdx + 1}`
+        : `1 ✓ locked at #${firstVerifiedIdx + 1}`;
+      this.showStatusToast(msg, { tone: 'info', durationMs: 2200 });
+    }
+
+    this.renderSlots();
+    this.renderContourSvg();
+    this.updateActionButtons();
+  }
+
+  // =========================================================================
+  // Slot Pills & Aligned SVG Rendering
+  // =========================================================================
 
   renderSlots() {
     const notes = this.melody.notes;
     const mode = this.melody.mode;
     const task = this.level.taskType;
+    const isAligned = this.isAlignedMode();
     const maxBeats = Math.max(...notes.map((x) => x.beats || 1));
 
     this.el.slotsContainer.innerHTML = '';
+    this.el.slotsContainer.classList.toggle('aligned-row', isAligned);
+    this.el.slotsContainer.style.setProperty('--slot-count', String(notes.length));
+    this.el.slotsContainer.dataset.dense = notes.length >= 8 ? 'true' : 'false';
 
     notes.forEach((note, idx) => {
       const btn = document.createElement('button');
@@ -768,7 +1016,6 @@ class TonicApp {
             subHtml = 'start';
             ariaLabel = `Note 1: ${actualLabel}`;
           } else {
-            indexLabel = `${idx}→${idx + 1}`;
             const expectedDir = actualContour[idx - 1];
             const guessedDir = this.contourEntries[idx - 1];
             const ok = guessedDir === expectedDir;
@@ -793,62 +1040,50 @@ class TonicApp {
             ariaLabel = `Note ${idx + 1}: ${actualLabel}, correct`;
           }
         }
-      } else {
-        if (task === 'find-root') {
-          const picked = this.selectedRootIndices.has(idx);
-          btn.setAttribute('aria-pressed', String(picked));
-          if (picked) {
-            btn.classList.add('selected-root');
-            valueHtml = '<span class="slot-value">1</span>';
-            subHtml = 'home';
-            ariaLabel = `Note ${idx + 1}: marked as 1`;
-          }
-        } else if (task === 'root-then-transcribe' && this.rootPhase === 'find-root') {
-          const picked = this.selectedRootIndices.has(idx);
-          btn.setAttribute('aria-pressed', String(picked));
-          if (picked) {
-            btn.classList.add('selected-root');
-            valueHtml = '<span class="slot-value">1?</span>';
-            subHtml = 'root';
-            ariaLabel = `Note ${idx + 1}: selected root`;
-          }
-        } else if (task === 'contour') {
-          if (idx === 0) {
-            btn.classList.add('anchor');
-            valueHtml = '<span class="slot-value">●</span>';
-            subHtml = 'start';
-            ariaLabel = 'Note 1: starting pitch';
-          } else {
-            indexLabel = `${idx}→${idx + 1}`;
-            const stepIdx = idx - 1;
-            const dir = this.contourEntries[stepIdx];
-            if (stepIdx === this.cursor) {
-              btn.classList.add('cursor');
-              btn.setAttribute('aria-current', 'step');
-            }
-            if (dir) {
-              valueHtml = `<span class="slot-value">${DIR_SYMBOLS[dir]}</span>`;
-              ariaLabel = `Step ${idx} to ${idx + 1}: ${dir}`;
-            } else {
-              ariaLabel = `Step ${idx} to ${idx + 1}: empty`;
-            }
-          }
+      } else if (task === 'find-root') {
+        const picked = this.selectedRootIndices.has(idx);
+        btn.setAttribute('aria-pressed', String(picked));
+        if (picked) {
+          btn.classList.add('selected-root');
+          valueHtml = '<span class="slot-value">1</span>';
+          subHtml = 'home';
+          ariaLabel = `Note ${idx + 1}: marked as 1`;
+        }
+      } else if (task === 'contour') {
+        if (idx === 0) {
+          btn.classList.add('anchor');
+          valueHtml = '<span class="slot-value">●</span>';
+          subHtml = 'hear';
+          ariaLabel = 'Note 1: starting pitch, tap to hear';
         } else {
-          const isLocked = this.lockedRootIndices.has(idx);
-          const entered = this.degreeEntries[idx];
-          if (isLocked) btn.classList.add('locked-root');
-          if (idx === this.cursor) {
-            btn.classList.add('cursor');
-            btn.setAttribute('aria-current', 'step');
-          }
-          if (entered) {
-            const enteredLabel = formatDegree(entered, mode);
-            valueHtml = `<span class="slot-value">${enteredLabel}</span>`;
-            subHtml = isLocked ? '1 ✓' : '';
-            ariaLabel = isLocked ? `Note ${idx + 1}: locked root 1` : `Note ${idx + 1}: ${enteredLabel}`;
-          } else {
-            ariaLabel = `Note ${idx + 1}: empty`;
-          }
+          const dir = this.contourEntries[idx - 1];
+          valueHtml = `<span class="slot-value">${DIR_SYMBOLS[dir] || '→'}</span>`;
+          subHtml = dir;
+          ariaLabel = `Step ${idx} to ${idx + 1}: ${dir}`;
+        }
+      } else {
+        // Unified Constructive Canvas (Levels 3–8)
+        const entered = this.degreeEntries[idx];
+        const isVerified = this.verifiedHomeIndices.has(idx);
+        const isPinnedHome = entered === 1 && !isVerified;
+
+        if (isVerified) btn.classList.add('verified-home');
+        else if (isPinnedHome) btn.classList.add('pinned-home');
+
+        if (idx === this.cursor) {
+          btn.classList.add('cursor');
+          btn.setAttribute('aria-current', 'step');
+        }
+
+        if (entered) {
+          const enteredLabel = formatDegree(entered, mode);
+          valueHtml = `<span class="slot-value">${enteredLabel}</span>`;
+          subHtml = isVerified ? '1 ✓' : isPinnedHome ? 'home' : '';
+          ariaLabel = isVerified
+            ? `Note ${idx + 1}: verified Home 1`
+            : `Note ${idx + 1}: entered ${enteredLabel}`;
+        } else {
+          ariaLabel = `Note ${idx + 1}: empty`;
         }
       }
 
@@ -872,19 +1107,78 @@ class TonicApp {
     const notes = this.melody.notes;
     const mode = this.melody.mode;
     const count = notes.length;
-    const W = 640;
-    const H = 84;
-    const padX = 28;
-    const padY = 14;
 
-    const xFor = (i) => (count === 1 ? W / 2 : padX + (i / (count - 1)) * (W - padX * 2));
+    // Level 1: simple rhythm phrasing bars (unchanged)
+    if (this.level.taskType === 'find-root' && !this.submitted) {
+      const W = 640;
+      const H = 84;
+      const padX = 28;
+      svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+      svg.setAttribute('preserveAspectRatio', 'none');
 
+      const totalBeats = notes.reduce((sum, nt) => sum + (nt.beats || 1), 0);
+      let beatCursor = 0;
+      const innerW = W - padX * 2;
+      const midY = H / 2;
+
+      let markup = `<line x1="${padX}" y1="${midY}" x2="${W - padX}" y2="${midY}" stroke="var(--border)" stroke-width="1" />`;
+
+      notes.forEach((nt, i) => {
+        const b = nt.beats || 1;
+        const x = padX + (beatCursor / totalBeats) * innerW;
+        const w = Math.max(14, (b / totalBeats) * innerW - 8);
+        const isPlaying = i === this.playingIndex;
+        const isFilled = this.selectedRootIndices.has(i);
+        const barH = isPlaying ? 26 : isFilled ? 16 : 9;
+        const fill = isPlaying ? 'var(--accent-fill)' : isFilled ? 'var(--text)' : 'var(--border-strong)';
+
+        markup += `
+          <rect x="${x.toFixed(1)}" y="${(midY - barH / 2).toFixed(1)}" width="${w.toFixed(1)}" height="${barH}" rx="4.5"
+                fill="${fill}" opacity="${isPlaying ? 1 : isFilled ? 0.72 : 0.4}" />
+        `;
+        beatCursor += b;
+      });
+
+      svg.innerHTML = markup;
+      return;
+    }
+
+    // Aligned Coordinate System (L2 & L3–L8, both pre- and post-check)
+    const { W, H, xFor, yForNorm } = this.getAlignedGeometry(count);
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+
+    // Subtle mid reference line
+    const midY = H / 2;
+    let markup = `
+      <line x1="8" y1="${midY.toFixed(1)}" x2="${W - 8}" y2="${midY.toFixed(1)}"
+            stroke="var(--border)" stroke-dasharray="2 5" stroke-width="1" opacity="0.55" />
+    `;
+
+    // Post-Check Reveal: Optional Faint Ghost Sketch + Solid True Pitch Curve
     if (this.submitted) {
+      // 1. Faint ghost trace of user's hand-sculpted sketch (L2–L8 when dragged)
+      if (this.isAlignedMode() && this.sketchTouched && this.sketchY.length === count) {
+        const ghostPts = this.sketchY.map((y, i) => ({ x: xFor(i), y: yForNorm(y) }));
+        const ghostD = ghostPts
+          .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
+          .join(' ');
+        markup += `
+          <path d="${ghostD}" fill="none" stroke="var(--accent-fill)" stroke-opacity="0.34"
+                stroke-dasharray="4 4" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+        `;
+        ghostPts.forEach((p) => {
+          markup += `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3.2"
+                             fill="none" stroke="var(--accent-fill)" stroke-opacity="0.4" stroke-width="1.4" />`;
+        });
+      }
+
+      // 2. True melodic pitch curve + dashed golden tonic (1) line
       const semis = notes.map((nt) => noteRelativeSemitone(nt, mode));
       const minS = Math.min(...semis, 0);
       const maxS = Math.max(...semis, 0);
       const span = Math.max(5, maxS - minS);
-
+      const padY = 18;
       const yForSemi = (s) => H - padY - ((s - minS) / span) * (H - padY * 2);
       const tonicY = yForSemi(0);
 
@@ -897,21 +1191,22 @@ class TonicApp {
       }));
 
       const pathD = points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
-
-      let markup = `
-        <line x1="${padX - 10}" y1="${tonicY.toFixed(1)}" x2="${W - padX + 10}" y2="${tonicY.toFixed(1)}"
-              stroke="var(--accent)" stroke-opacity="0.4" stroke-dasharray="4 4" stroke-width="1.2" />
-        <path d="${pathD}" fill="none" stroke="var(--text-muted)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.55" />
+      markup += `
+        <line x1="8" y1="${tonicY.toFixed(1)}" x2="${W - 8}" y2="${tonicY.toFixed(1)}"
+              stroke="var(--accent-fill)" stroke-opacity="0.42" stroke-dasharray="4 4" stroke-width="1.3" />
+        <path d="${pathD}" fill="none" stroke="var(--text-muted)" stroke-width="2.1"
+              stroke-linecap="round" stroke-linejoin="round" opacity="0.6" />
       `;
 
       points.forEach((p, i) => {
         const isPlaying = i === this.playingIndex;
         const fill = isPlaying ? 'var(--accent-fill)' : p.ok ? 'var(--sage)' : 'var(--terra)';
-        const r = isPlaying ? 8 : p.degree === 1 ? 6.5 : 5.5;
+        const r = isPlaying ? 9 : p.degree === 1 ? 7.2 : 6;
         markup += `
           <circle class="contour-dot" data-note-idx="${i}" tabindex="0" role="button"
                   aria-label="Note ${i + 1}: ${p.label}"
-                  cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${r}" fill="${fill}" stroke="var(--bg)" stroke-width="2" />
+                  cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${r}"
+                  fill="${fill}" stroke="var(--bg)" stroke-width="2" />
         `;
       });
 
@@ -919,82 +1214,114 @@ class TonicApp {
       return;
     }
 
-    if (this.level.taskType === 'contour') {
-      const levels = [0];
-      for (let i = 0; i < this.contourEntries.length; i++) {
-        const dir = this.contourEntries[i];
-        if (!dir) break;
-        const prev = levels[levels.length - 1];
-        levels.push(dir === 'up' ? prev + 1 : dir === 'down' ? prev - 1 : prev);
-      }
+    // Active Draggable Contour (Levels 2–8)
+    const pts = this.sketchY.map((y, i) => ({ x: xFor(i), y: yForNorm(y) }));
 
-      const minL = Math.min(...levels, -2);
-      const maxL = Math.max(...levels, 2);
-      const span = Math.max(4, maxL - minL);
-      const yForL = (l) => H - padY - ((l - minL) / span) * (H - padY * 2);
-
-      let markup = `
-        <line x1="${padX - 10}" y1="${(H / 2).toFixed(1)}" x2="${W - padX + 10}" y2="${(H / 2).toFixed(1)}"
-              stroke="var(--border-strong)" stroke-dasharray="3 5" stroke-width="1" opacity="0.6" />
-      `;
-
-      const pts = levels.map((l, i) => ({ x: xFor(i), y: yForL(l) }));
-      if (pts.length > 1) {
-        const d = pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
-        markup += `<path d="${d}" fill="none" stroke="var(--accent-fill)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />`;
-      }
-
-      for (let i = 0; i < count; i++) {
-        const isEntered = i < pts.length;
-        const x = xFor(i);
-        const y = isEntered ? pts[i].y : H / 2;
-        const isPlaying = i === this.playingIndex;
-        const fill = isPlaying ? 'var(--accent-fill)' : isEntered ? 'var(--text)' : 'var(--border-strong)';
-        markup += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${isPlaying ? 7 : isEntered ? 5 : 3.5}" fill="${fill}" />`;
-      }
-
-      svg.innerHTML = markup;
-      return;
+    // Golden dashed Home horizon lines for pinned 1s (L3–L8)
+    if (this.isUnifiedMode()) {
+      const homeHeights = this.getPinnedHomeHeights();
+      homeHeights.forEach((hy) => {
+        const py = yForNorm(hy);
+        markup += `
+          <line x1="8" y1="${py.toFixed(1)}" x2="${W - 8}" y2="${py.toFixed(1)}"
+                stroke="var(--accent-fill)" stroke-opacity="0.65" stroke-dasharray="5 4" stroke-width="1.5" />
+        `;
+      });
     }
 
-    // Rhythmic phrasing bars (zero pitch spoilers)
-    const totalBeats = notes.reduce((sum, nt) => sum + (nt.beats || 1), 0);
-    let beatCursor = 0;
-    const innerW = W - padX * 2;
-    const midY = H / 2;
+    // Magnetic snap horizontal guide while actively dragging
+    if (this.dragState && this.dragState.moved) {
+      if (this.dragState.snapToIdx !== null) {
+        const a = pts[this.dragState.idx];
+        const b = pts[this.dragState.snapToIdx];
+        markup += `
+          <line x1="${a.x.toFixed(1)}" y1="${a.y.toFixed(1)}" x2="${b.x.toFixed(1)}" y2="${b.y.toFixed(1)}"
+                stroke="var(--accent)" stroke-width="3" stroke-opacity="0.35" stroke-linecap="round" />
+        `;
+      } else if (this.dragState.snapHomeY !== null) {
+        const py = yForNorm(this.dragState.snapHomeY);
+        markup += `
+          <line x1="8" y1="${py.toFixed(1)}" x2="${W - 8}" y2="${py.toFixed(1)}"
+                stroke="var(--accent-fill)" stroke-opacity="0.9" stroke-width="2" />
+        `;
+      }
+    }
 
-    let markup = `<line x1="${padX}" y1="${midY}" x2="${W - padX}" y2="${midY}" stroke="var(--border)" stroke-width="1" />`;
+    // Main sculpted contour polyline
+    if (pts.length > 1) {
+      const d = pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+      markup += `
+        <path d="${d}" fill="none" stroke="${this.sketchTouched ? 'var(--accent-fill)' : 'var(--border-strong)'}"
+              stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+      `;
+    }
 
-    notes.forEach((nt, i) => {
-      const b = nt.beats || 1;
-      const x = padX + (beatCursor / totalBeats) * innerW;
-      const w = Math.max(14, (b / totalBeats) * innerW - 8);
+    // Vertical column guide lines (very subtle) + draggable dots
+    pts.forEach((p, i) => {
       const isPlaying = i === this.playingIndex;
-      const isFilled = this.level.taskType === 'find-root'
-        ? this.selectedRootIndices.has(i)
-        : this.level.taskType === 'root-then-transcribe' && this.rootPhase === 'find-root'
-          ? this.selectedRootIndices.has(i)
-          : this.degreeEntries[i] !== null;
+      const isDraggingThis = this.dragState?.moved && this.dragState.idx === i;
+      const isCursor = this.isUnifiedMode() && i === this.cursor;
+      const isVerified = this.verifiedHomeIndices.has(i);
+      const isPinnedHome = this.isUnifiedMode() && this.degreeEntries[i] === 1 && !isVerified;
 
-      const isCursor = !this.submitted
-        && (this.level.taskType === 'transcribe'
-          || (this.level.taskType === 'root-then-transcribe' && this.rootPhase === 'transcribe'))
-        && i === this.cursor;
+      // Subtle vertical drag rails before first touch (pure visual affordance, zero prose)
+      if (!this.sketchTouched && (this.level.taskType === 'contour' || isCursor)) {
+        markup += `
+          <line x1="${p.x.toFixed(1)}" y1="${(p.y - 20).toFixed(1)}" x2="${p.x.toFixed(1)}" y2="${(p.y + 20).toFixed(1)}"
+                stroke="var(--text-faint)" stroke-opacity="0.32" stroke-width="1.4" stroke-linecap="round" />
+          <path d="M ${(p.x - 3.5).toFixed(1)} ${(p.y - 16).toFixed(1)} L ${p.x.toFixed(1)} ${(p.y - 21).toFixed(1)} L ${(p.x + 3.5).toFixed(1)} ${(p.y - 16).toFixed(1)}"
+                fill="none" stroke="var(--text-faint)" stroke-opacity="0.4" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="M ${(p.x - 3.5).toFixed(1)} ${(p.y + 16).toFixed(1)} L ${p.x.toFixed(1)} ${(p.y + 21).toFixed(1)} L ${(p.x + 3.5).toFixed(1)} ${(p.y + 16).toFixed(1)}"
+                fill="none" stroke="var(--text-faint)" stroke-opacity="0.4" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+        `;
+      }
 
-      const barH = isPlaying ? 26 : isFilled ? 16 : isCursor ? 14 : 9;
-      const fill = isPlaying
-        ? 'var(--accent-fill)'
-        : isFilled
-          ? 'var(--text)'
-          : isCursor
-            ? 'var(--accent-fill)'
-            : 'var(--border-strong)';
+      let fill = 'var(--surface)';
+      let stroke = 'var(--text-muted)';
+      let r = 7;
+
+      if (isPlaying) {
+        fill = 'var(--accent-fill)';
+        stroke = 'var(--bg)';
+        r = 9.5;
+      } else if (isVerified) {
+        fill = 'var(--sage)';
+        stroke = 'var(--bg)';
+        r = 8.5;
+      } else if (isPinnedHome) {
+        fill = 'var(--accent-fill)';
+        stroke = 'var(--bg)';
+        r = 8.5;
+      } else if (isDraggingThis) {
+        fill = 'var(--accent-fill)';
+        stroke = 'var(--bg)';
+        r = 10;
+      } else if (isCursor) {
+        fill = 'var(--surface)';
+        stroke = 'var(--accent)';
+        r = 8.5;
+      } else if (this.level.taskType === 'contour' && i === 0) {
+        fill = 'var(--text)';
+        stroke = 'var(--bg)';
+        r = 7.5;
+      } else if (this.sketchTouched) {
+        fill = 'var(--text)';
+        stroke = 'var(--bg)';
+        r = 6.8;
+      }
+
+      if (isCursor || isDraggingThis) {
+        markup += `
+          <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${r + 6}"
+                  fill="var(--accent-soft)" />
+        `;
+      }
 
       markup += `
-        <rect x="${x.toFixed(1)}" y="${(midY - barH / 2).toFixed(1)}" width="${w.toFixed(1)}" height="${barH}" rx="4.5"
-              fill="${fill}" opacity="${isPlaying ? 1 : isFilled ? 0.72 : isCursor ? 0.55 : 0.4}" />
+        <circle class="contour-dot" data-note-idx="${i}"
+                cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${r}"
+                fill="${fill}" stroke="${stroke}" stroke-width="${isCursor ? 2.4 : 2}" />
       `;
-      beatCursor += b;
     });
 
     svg.innerHTML = markup;
@@ -1130,7 +1457,7 @@ class TonicApp {
   }
 
   // =========================================================================
-  // Tactile Inputs
+  // Tactile Slot & Degree Inputs
   // =========================================================================
 
   toggleNoOnes() {
@@ -1170,32 +1497,20 @@ class TonicApp {
       return;
     }
 
-    if (task === 'root-then-transcribe' && this.rootPhase === 'find-root') {
-      this.selectedRootIndices = new Set([idx]);
-      this.el.rootTryFeedback.classList.add('hidden');
-      this.renderSlots();
-      this.renderContourSvg();
-      this.updateActionButtons();
-      return;
-    }
-
     if (task === 'contour') {
       if (idx === 0) {
         const note = this.melody.notes[0];
         const midi = degreeToMidi(this.tonicMidi, note.degree, note.octave, this.melody.mode);
         this.audio.playSingleNote(midi, 0.7, 0.75);
-        return;
       }
-      this.cursor = idx - 1;
-      this.renderSlots();
       return;
     }
 
-    if (this.lockedRootIndices.has(idx)) {
+    // Unified constructive canvas (L3–L8): tapping a verified 1 auditions tonic; tapping any other slot focuses it out-of-order
+    if (this.verifiedHomeIndices.has(idx)) {
       const note = this.melody.notes[idx];
       const midi = degreeToMidi(this.tonicMidi, 1, note.octave, this.melody.mode);
       this.audio.playSingleNote(midi, 0.6, 0.72);
-      return;
     }
 
     this.cursor = idx;
@@ -1203,33 +1518,44 @@ class TonicApp {
     this.renderContourSvg();
   }
 
-  enterContour(dir) {
+  // Silent desktop keyboard arrow support for L2
+  enterContourKey(dir) {
     if (this.submitted || this.level.taskType !== 'contour') return;
-    if (this.cursor >= this.contourEntries.length) return;
+    const targetIdx = Math.min(this.sketchY.length - 1, this.cursor + 1);
+    if (targetIdx < 1) return;
 
-    this.contourEntries[this.cursor] = dir;
-    const nextEmpty = this.contourEntries.findIndex((val, i) => i > this.cursor && val === null);
-    if (nextEmpty !== -1) {
-      this.cursor = nextEmpty;
-    } else if (this.cursor < this.contourEntries.length - 1) {
-      this.cursor += 1;
-    }
-    this.renderSlots();
+    this.sketchHistory.push([...this.sketchY]);
+    if (this.sketchHistory.length > 30) this.sketchHistory.shift();
+
+    const prev = this.sketchY[targetIdx - 1];
+    const step = 0.14;
+    if (dir === 'up') this.sketchY[targetIdx] = Math.min(0.95, prev + step);
+    else if (dir === 'down') this.sketchY[targetIdx] = Math.max(0.05, prev - step);
+    else this.sketchY[targetIdx] = prev;
+
+    this.sketchTouched = true;
+    this.contourEntries = deriveContourFromHeights(this.sketchY, CONTOUR_EPS);
+    if (this.cursor < this.sketchY.length - 2) this.cursor += 1;
     this.renderContourSvg();
+    this.renderSlots();
     this.updateActionButtons();
   }
 
   enterDegree(deg) {
-    if (this.submitted) return;
-    const isTranscribe = this.level.taskType === 'transcribe'
-      || (this.level.taskType === 'root-then-transcribe' && this.rootPhase === 'transcribe');
-    if (!isTranscribe) return;
+    if (this.submitted || !this.isUnifiedMode()) return;
     if (!this.level.allowedDegrees.includes(deg)) return;
 
-    if (this.lockedRootIndices.has(this.cursor)) {
+    if (this.verifiedHomeIndices.has(this.cursor) && deg === 1) {
       this.advanceCursorToNextOpen();
+      this.renderSlots();
+      this.renderContourSvg();
+      return;
     }
-    if (this.cursor >= this.degreeEntries.length || this.lockedRootIndices.has(this.cursor)) return;
+
+    // If overriding a previously verified 1 with a different degree, unverify it
+    if (this.verifiedHomeIndices.has(this.cursor) && deg !== 1) {
+      this.verifiedHomeIndices.delete(this.cursor);
+    }
 
     this.degreeEntries[this.cursor] = deg;
     this.advanceCursorToNextOpen();
@@ -1241,18 +1567,18 @@ class TonicApp {
   advanceCursorToNextOpen() {
     const len = this.degreeEntries.length;
     for (let i = this.cursor + 1; i < len; i++) {
-      if (!this.lockedRootIndices.has(i) && this.degreeEntries[i] === null) {
+      if (!this.verifiedHomeIndices.has(i) && this.degreeEntries[i] === null) {
         this.cursor = i;
         return;
       }
     }
     for (let i = 0; i < len; i++) {
-      if (!this.lockedRootIndices.has(i) && this.degreeEntries[i] === null) {
+      if (!this.verifiedHomeIndices.has(i) && this.degreeEntries[i] === null) {
         this.cursor = i;
         return;
       }
     }
-    if (this.cursor < len - 1 && !this.lockedRootIndices.has(this.cursor + 1)) {
+    if (this.cursor < len - 1 && !this.verifiedHomeIndices.has(this.cursor + 1)) {
       this.cursor += 1;
     }
   }
@@ -1274,35 +1600,28 @@ class TonicApp {
       return;
     }
 
-    if (task === 'root-then-transcribe' && this.rootPhase === 'find-root') {
-      const arr = Array.from(this.selectedRootIndices);
-      if (arr.length > 0) {
-        this.selectedRootIndices.delete(arr[arr.length - 1]);
-        this.renderSlots();
-        this.renderContourSvg();
-        this.updateActionButtons();
-      }
-      return;
-    }
-
     if (task === 'contour') {
-      if (this.contourEntries[this.cursor] !== null) {
-        this.contourEntries[this.cursor] = null;
-      } else if (this.cursor > 0) {
-        this.cursor -= 1;
-        this.contourEntries[this.cursor] = null;
+      if (this.sketchHistory.length > 0) {
+        this.sketchY = this.sketchHistory.pop();
+        this.contourEntries = deriveContourFromHeights(this.sketchY, CONTOUR_EPS);
+        this.sketchTouched = this.sketchHistory.length > 0 || this.contourEntries.some((d) => d !== 'same');
+      } else {
+        this.sketchY.fill(0.5);
+        this.contourEntries = deriveContourFromHeights(this.sketchY, CONTOUR_EPS);
+        this.sketchTouched = false;
       }
-      this.renderSlots();
       this.renderContourSvg();
+      this.renderSlots();
       this.updateActionButtons();
       return;
     }
 
-    if (!this.lockedRootIndices.has(this.cursor) && this.degreeEntries[this.cursor] !== null) {
+    // Unified mode: clear degree at cursor (or previous non-verified filled slot), preserving sketchY
+    if (!this.verifiedHomeIndices.has(this.cursor) && this.degreeEntries[this.cursor] !== null) {
       this.degreeEntries[this.cursor] = null;
     } else {
       for (let i = this.cursor - 1; i >= 0; i--) {
-        if (!this.lockedRootIndices.has(i)) {
+        if (!this.verifiedHomeIndices.has(i) && this.degreeEntries[i] !== null) {
           this.cursor = i;
           this.degreeEntries[i] = null;
           break;
@@ -1317,19 +1636,32 @@ class TonicApp {
   handleClear() {
     if (this.submitted) return;
     const task = this.level.taskType;
+
     if (task === 'find-root') {
       this.noOnesSelected = false;
       this.selectedRootIndices.clear();
-    } else if (task === 'root-then-transcribe' && this.rootPhase === 'find-root') {
-      this.selectedRootIndices.clear();
     } else if (task === 'contour') {
-      this.contourEntries.fill(null);
+      this.sketchY.fill(0.5);
+      this.sketchHistory = [];
+      this.sketchTouched = false;
+      this.contourEntries = deriveContourFromHeights(this.sketchY, CONTOUR_EPS);
       this.cursor = 0;
     } else {
-      this.degreeEntries = this.degreeEntries.map((val, idx) => (this.lockedRootIndices.has(idx) ? val : null));
-      this.cursor = this.degreeEntries.findIndex((val, idx) => !this.lockedRootIndices.has(idx) && val === null);
-      if (this.cursor === -1) this.cursor = 0;
+      // Smart 2-stage Clear: first clear unverified degrees (keeping contour sketch intact),
+      // then clear contour sketch if degrees are already empty
+      const hasUnverifiedDegrees = this.degreeEntries.some(
+        (val, idx) => val !== null && !this.verifiedHomeIndices.has(idx)
+      );
+      if (hasUnverifiedDegrees) {
+        this.degreeEntries = this.degreeEntries.map((val, idx) => (this.verifiedHomeIndices.has(idx) ? val : null));
+        this.cursor = this.degreeEntries.findIndex((val, idx) => !this.verifiedHomeIndices.has(idx) && val === null);
+        if (this.cursor === -1) this.cursor = 0;
+      } else {
+        this.sketchY.fill(0.5);
+        this.sketchTouched = false;
+      }
     }
+
     this.renderSlots();
     this.renderContourSvg();
     this.updateActionButtons();
@@ -1343,10 +1675,8 @@ class TonicApp {
       this.el.noOnesBtn.classList.toggle('active', this.noOnesSelected);
       this.el.noOnesBtn.setAttribute('aria-pressed', String(this.noOnesSelected));
       canCheck = this.noOnesSelected || this.selectedRootIndices.size > 0;
-    } else if (task === 'root-then-transcribe' && this.rootPhase === 'find-root') {
-      canCheck = this.selectedRootIndices.size === 1;
     } else if (task === 'contour') {
-      canCheck = this.contourEntries.every((v) => v !== null);
+      canCheck = this.sketchTouched;
     } else {
       canCheck = this.degreeEntries.every((v) => v !== null);
     }
@@ -1391,39 +1721,6 @@ class TonicApp {
     }
 
     const task = this.level.taskType;
-
-    if (task === 'root-then-transcribe' && this.rootPhase === 'find-root') {
-      const picked = Array.from(this.selectedRootIndices)[0];
-      if (picked === undefined) return;
-
-      const note = this.melody.notes[picked];
-      if (note.degree === 1) {
-        this.lockedRootIndices.add(picked);
-        this.degreeEntries[picked] = 1;
-        this.rootPhase = 'transcribe';
-        this.cursor = this.degreeEntries.findIndex((val, i) => !this.lockedRootIndices.has(i));
-        if (this.cursor === -1) this.cursor = 0;
-
-        const midi = degreeToMidi(this.tonicMidi, 1, note.octave, this.melody.mode);
-        this.audio.playSingleNote(midi, 0.55, 0.7);
-
-        this.el.rootTryFeedback.classList.add('hidden');
-        this.renderHeader();
-        this.renderPhaseBar();
-        this.renderInputVisibility();
-        this.renderSlots();
-        this.renderContourSvg();
-        this.updateActionButtons();
-        this.showStatusToast(`Root locked at #${picked + 1}`, { tone: 'info', durationMs: 2600 });
-      } else {
-        this.el.rootTryFeedback.textContent = `Not #${picked + 1} — listen for rest`;
-        this.el.rootTryFeedback.classList.remove('hidden');
-        const midi = degreeToMidi(this.tonicMidi, note.degree, note.octave, this.melody.mode);
-        this.audio.playSingleNote(midi, 0.55, 0.65);
-      }
-      return;
-    }
-
     const notes = this.melody.notes;
     let correctCount = 0;
     let totalCount = notes.length;
@@ -1461,6 +1758,7 @@ class TonicApp {
         correctCount = truePos;
       }
     } else if (task === 'contour') {
+      this.contourEntries = deriveContourFromHeights(this.sketchY, CONTOUR_EPS);
       const actual = computeContour(notes, this.melody.mode);
       totalCount = actual.length;
       actual.forEach((dir, i) => {
@@ -1504,6 +1802,7 @@ class TonicApp {
     this.playingIndex = -1;
     this.playingPass = null;
     this.hideResolutionStrip();
+    this.el.contourSvg.classList.remove('draggable');
 
     this.el.inputZone.classList.add('hidden');
     this.el.feedbackPanel.classList.remove('hidden');
@@ -1513,7 +1812,6 @@ class TonicApp {
 
     this.renderHeader();
     this.renderMilestoneDots();
-    this.renderPhaseBar();
     this.renderTransport();
     this.renderSlots();
     this.renderContourSvg();
@@ -1523,8 +1821,7 @@ class TonicApp {
   renderFeedbackPanel() {
     const { correctCount, totalCount, accuracy, missedIndices } = this.lastResult;
     const isPerfect = accuracy >= 0.999;
-    const task = this.level.taskType;
-    const isTranscribe = task === 'transcribe' || task === 'root-then-transcribe';
+    const isUnified = this.isUnifiedMode();
 
     this.el.feedbackBadge.className = `feedback-badge${isPerfect ? '' : accuracy >= 0.6 ? ' partial' : ' missed'}`;
     this.el.feedbackBadge.textContent = isPerfect ? 'Perfect' : accuracy >= 0.6 ? 'Close' : 'Missed';
@@ -1536,7 +1833,7 @@ class TonicApp {
       : '';
     this.el.feedbackInsight.innerHTML = `${titlePrefix}${this.melody.insight}`;
 
-    const showCompare = isTranscribe && missedIndices.length > 0;
+    const showCompare = isUnified && missedIndices.length > 0;
     this.el.hearYoursBtn.classList.toggle('hidden', !showCompare);
     this.el.resolveMissedBtn.classList.toggle('hidden', missedIndices.length === 0);
     this.renderTransport();
@@ -1754,13 +2051,13 @@ class TonicApp {
     }
 
     if (task === 'contour') {
-      if (e.key === 'ArrowUp' || key === 'w') { e.preventDefault(); this.enterContour('up'); }
-      else if (e.key === 'ArrowRight' || key === 's') { e.preventDefault(); this.enterContour('same'); }
-      else if (e.key === 'ArrowDown' || key === 'x') { e.preventDefault(); this.enterContour('down'); }
+      if (e.key === 'ArrowUp' || key === 'w') { e.preventDefault(); this.enterContourKey('up'); }
+      else if (e.key === 'ArrowRight' || key === 's') { e.preventDefault(); this.enterContourKey('same'); }
+      else if (e.key === 'ArrowDown' || key === 'x') { e.preventDefault(); this.enterContourKey('down'); }
       return;
     }
 
-    if (task === 'find-root' || (task === 'root-then-transcribe' && this.rootPhase === 'find-root')) {
+    if (task === 'find-root') {
       if (/^[1-9]$/.test(e.key)) {
         const idx = Number(e.key) - 1;
         if (idx < this.melody.notes.length) {
@@ -1778,23 +2075,17 @@ class TonicApp {
     }
     if (e.key === 'ArrowLeft') {
       e.preventDefault();
-      for (let i = this.cursor - 1; i >= 0; i--) {
-        if (!this.lockedRootIndices.has(i)) {
-          this.cursor = i;
-          this.renderSlots();
-          this.renderContourSvg();
-          break;
-        }
+      if (this.cursor > 0) {
+        this.cursor -= 1;
+        this.renderSlots();
+        this.renderContourSvg();
       }
     } else if (e.key === 'ArrowRight') {
       e.preventDefault();
-      for (let i = this.cursor + 1; i < this.degreeEntries.length; i++) {
-        if (!this.lockedRootIndices.has(i)) {
-          this.cursor = i;
-          this.renderSlots();
-          this.renderContourSvg();
-          break;
-        }
+      if (this.cursor < this.degreeEntries.length - 1) {
+        this.cursor += 1;
+        this.renderSlots();
+        this.renderContourSvg();
       }
     }
   }

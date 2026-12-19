@@ -5,6 +5,7 @@ import {
   buildUserAttemptNotes,
   computeContour,
   degreeToMidi,
+  deriveContourFromHeights,
   formatDegree,
   getKeyName,
   getResolutionPath,
@@ -74,6 +75,20 @@ test('theory: contour calculation handles octaves, repeats, and leaps', () => {
     { degree: 7, octave: -1, beats: 1 },
   ];
   assert.deepEqual(computeContour(notes, 'major'), ['same', 'up', 'down']);
+});
+
+test('theory: deriveContourFromHeights respects snap tolerance and direction', () => {
+  assert.deepEqual(deriveContourFromHeights([0.5, 0.508, 0.72, 0.35, 0.35, 0.5]), [
+    'same',
+    'up',
+    'down',
+    'same',
+    'up',
+  ]);
+  assert.deepEqual(deriveContourFromHeights([0.5]), []);
+  assert.deepEqual(deriveContourFromHeights([0.5, 0.514], 0.015), ['same']);
+  assert.deepEqual(deriveContourFromHeights([0.5, 0.516], 0.015), ['up']);
+  assert.deepEqual(deriveContourFromHeights([0.5, 0.48], 0.015), ['down']);
 });
 
 test('theory: resolution paths always terminate on tonic 1', () => {

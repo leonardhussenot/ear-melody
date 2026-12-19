@@ -5,13 +5,13 @@ A minimalist, zero-dependency web app for training **functional relative pitch**
 ## Features
 - **8-level progressive ladder**:
   1. **Find Home (`1`)** — extractive listening over a tonic drone (supports one, several, or **No 1s in melody**)
-  2. **Melodic Contour** — map pitch direction (`↑`, `→`, `↓`) with live SVG contour drawing and clickable starting pitch anchor
-  3. **Core Pillars (`1 · 3 · 5`)** — transcribe tonic-triad melodies
-  4. **Pentachord (`1–5`)** — add stepwise pulls (`2`, `4`)
-  5. **Full Major (`1–7`)** — full major scale with resolution feedback on misses
-  6. **Root First, Then Transcribe** — no drone; infer `1` unassisted, lock it, and transcribe the remaining degrees
+  2. **Melodic Contour** — drag dots directly on the touch canvas with magnetic snap to neighbors (`↑`, `→`, `↓`) and tap Dot 1 to hear the starting pitch
+  3. **Core Pillars (`1 · 3 · 5`)** — unified constructive canvas: optionally sketch contour, pin `1` (Home) with a dashed horizon line, and fill `1 / 3 / 5` in any order
+  4. **Pentachord (`1–5`)** — add stepwise pulls (`2`, `4`) on the unified constructive canvas
+  5. **Full Major (`1–7`)** — full major scale with ghost contour comparison and resolution feedback on misses
+  6. **Root + Ear (No Drone)** — same unified constructive canvas with an optional **`Check 1`** pill to confirm your Home anchor before filling the rest
   7. **Minor Core (`1–5` over Drone)** — internalize dark `♭3` in do-based minor (`1, 2, ♭3, 4, 5`)
-  8. **Full Natural Minor (`1–♭7`)** — unassisted longer minor melodies with tender `♭6` and modal `♭7`
+  8. **Full Natural Minor (`1–♭7`)** — unassisted longer minor melodies with tender `♭6`, modal `♭7`, and optional **`Check 1`** helper
 - **118 Curated Familiar Tunes & Adaptive Fresh Phrases**: Toggle between `Familiar`, `Mixed`, and `Fresh` phrases, with subtle adaptive re-exposure on scale degrees you miss most.
 - **Comparative Post-Check Listening**: Side-by-side **Hear Yours** vs **Hear Actual** playback, clickable pitch-contour dots, and step-by-step **Resolve → `1`** feedback.
 - **Audiation & Key Control**: Toggle `Title` on familiar tunes to audiate before listening, and lock or randomize the key per round.

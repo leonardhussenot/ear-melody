@@ -292,3 +292,19 @@ export function gradeDegreeAttempt(actualNotes, enteredDegrees) {
     perSlot,
   };
 }
+
+/**
+ * Convert an array of normalized heights (0 = low, 1 = high) into consecutive
+ * contour directions ('up' | 'same' | 'down'), treating differences smaller than
+ * `snapEpsilon` as 'same'.
+ */
+export function deriveContourFromHeights(heights, snapEpsilon = 0.015) {
+  const steps = [];
+  for (let i = 1; i < heights.length; i++) {
+    const diff = heights[i] - heights[i - 1];
+    if (Math.abs(diff) < snapEpsilon) steps.push('same');
+    else if (diff > 0) steps.push('up');
+    else steps.push('down');
+  }
+  return steps;
+}
