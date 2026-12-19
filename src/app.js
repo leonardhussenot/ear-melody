@@ -114,7 +114,6 @@ class TonicApp {
       practiceView: document.getElementById('practice-view'),
 
       // Main Menu
-      sourceBtns: Array.from(document.querySelectorAll('[data-source]')),
       menuGuideBtn: document.getElementById('menu-guide-btn'),
       themeBtn: document.getElementById('theme-btn'),
       themeIcon: document.getElementById('theme-icon'),
@@ -221,14 +220,6 @@ class TonicApp {
     });
 
     // Main Menu controls
-    this.el.sourceBtns.forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.progress.settings.source = btn.dataset.source;
-        saveProgress(this.progress);
-        this.syncSourceControls();
-      });
-    });
-
     this.el.menuGuideBtn.addEventListener('click', () => this.openColorsModal());
 
     this.el.themeBtn.addEventListener('click', () => {
@@ -350,12 +341,7 @@ class TonicApp {
   }
 
   syncSourceControls() {
-    const { source, speed, loop } = this.progress.settings;
-    this.el.sourceBtns.forEach((btn) => {
-      const isActive = btn.dataset.source === source;
-      btn.classList.toggle('active', isActive);
-      btn.setAttribute('aria-pressed', String(isActive));
-    });
+    const { speed, loop } = this.progress.settings;
     this.el.speedLabel.textContent = SPEED_LABELS[speed] || `${speed}×`;
     this.el.loopBtn.classList.toggle('active', loop);
     this.el.loopBtn.setAttribute('aria-pressed', String(loop));
@@ -546,12 +532,12 @@ class TonicApp {
 
     const melody = pickMelodyForLevel(
       this.level.id,
-      this.progress.settings.source,
+      'mixed',
       this.recentMelodyIds,
       { progress: this.progress }
     );
     this.melody = melody;
-    this.recentMelodyIds = [...this.recentMelodyIds, melody.id].slice(-5);
+    this.recentMelodyIds = [...this.recentMelodyIds, melody.id].slice(-14);
 
     if (this.progress.settings.newKeyEachRound || !this.tonicMidi) {
       this.tonicMidi = pickComfortableTonic(melody.notes, melody.mode, this.tonicMidi);

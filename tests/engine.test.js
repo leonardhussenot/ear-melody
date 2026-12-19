@@ -248,6 +248,17 @@ test('generator: pickMelodyForLevel respects source selector and adaptive progre
     assert.equal(fresh.isFamiliar, false);
     assert.equal(fresh.mode, lvl.mode);
   }
+
+  // Adaptive 'mixed' mode works cleanly at both low and high mastery
+  let mastered = createEmptyProgress();
+  for (let i = 0; i < 6; i++) {
+    mastered = recordRoundResult(mastered, 5, 1.0, { mode: 'major' });
+  }
+  assert.ok(getLevelMastery(mastered, 5) >= 60);
+  const lowMixed = pickMelodyForLevel(5, 'mixed', [], { progress: createEmptyProgress() });
+  const highMixed = pickMelodyForLevel(5, 'mixed', [], { progress: mastered });
+  assert.equal(lowMixed.mode, 'major');
+  assert.equal(highMixed.mode, 'major');
 });
 
 test('progress: mastery tracking climbs smoothly and unlocks mastery at goal', () => {

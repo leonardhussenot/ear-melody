@@ -1,6 +1,6 @@
 import { getLevelById } from './levels.js';
 import { getFamiliarMelodiesForLevel } from './melodies.js';
-import { getDegreeWeights } from './progress.js';
+import { getDegreeWeights, getLevelMastery } from './progress.js';
 import { noteRelativeSemitone } from './theory.js';
 
 /**
@@ -276,8 +276,10 @@ export function pickMelodyForLevel(levelId, source = 'mixed', recentIds = [], op
     return generateFreshMelody(levelId, { ...options, degreeWeights });
   }
 
-  // 'mixed': 60% familiar, 40% fresh musical phrases
-  if (familiarPool.length > 0 && Math.random() < 0.6) {
+  // 'mixed': mastery-adaptive interleaving (60% familiar early -> 45% familiar once mastery >= 60%)
+  const mastery = options?.progress ? getLevelMastery(options.progress, levelId) : 0;
+  const familiarChance = mastery >= 60 ? 0.45 : 0.6;
+  if (familiarPool.length > 0 && Math.random() < familiarChance) {
     return chooseFamiliar();
   }
   return generateFreshMelody(levelId, { ...options, degreeWeights });
