@@ -330,6 +330,10 @@ class TonicApp {
     const theme = this.progress.settings.theme || 'light';
     document.documentElement.setAttribute('data-theme', theme);
     this.el.themeIcon.textContent = theme === 'dark' ? '☀' : '◐';
+    const meta = document.getElementById('theme-color-meta');
+    if (meta) {
+      meta.setAttribute('content', theme === 'dark' ? '#121211' : '#faf8f5');
+    }
   }
 
   syncSourceControls() {
