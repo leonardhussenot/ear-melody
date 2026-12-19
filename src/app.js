@@ -18,6 +18,7 @@ import {
   computeContour,
   degreeToMidi,
   deriveContourFromHeights,
+  fitTonicToRegister,
   formatDegree,
   getKeyName,
   getResolutionPath,
@@ -106,6 +107,14 @@ class TonicApp {
 
   isAlignedMode() {
     return this.level.taskType === 'contour' || this.isUnifiedMode();
+  }
+
+  currentRegister() {
+    return this.melody?.register === 'bass' ? 'bass' : 'melody';
+  }
+
+  currentVoice() {
+    return this.currentRegister() === 'bass' ? 'bass' : 'piano';
   }
 
   cacheDom() {
@@ -262,7 +271,7 @@ class TonicApp {
 
     this.el.droneBtn.addEventListener('click', () => this.toggleDrone());
     this.el.tonicBtn.addEventListener('click', () => {
-      this.audio.playTonicAnchor(this.tonicMidi, this.melody.mode);
+      this.audio.playTonicAnchor(this.tonicMidi, this.currentVoice());
     });
     this.el.loopBtn.addEventListener('click', () => this.toggleLoop());
     this.el.speedBtn.addEventListener('click', () => this.cycleSpeed());
@@ -540,8 +549,11 @@ class TonicApp {
     this.melody = melody;
     this.recentMelodyIds = [...this.recentMelodyIds, melody.id].slice(-14);
 
+    const register = this.currentRegister();
     if (this.progress.settings.newKeyEachRound || !this.tonicMidi) {
-      this.tonicMidi = pickComfortableTonic(melody.notes, melody.mode, this.tonicMidi);
+      this.tonicMidi = pickComfortableTonic(melody.notes, melody.mode, this.tonicMidi, register);
+    } else {
+      this.tonicMidi = fitTonicToRegister(this.tonicMidi, register);
     }
 
     const n = melody.notes.length;
@@ -858,7 +870,7 @@ class TonicApp {
       if (this.level.taskType === 'contour' && idx === 0) {
         const note = this.melody.notes[0];
         const midi = degreeToMidi(this.tonicMidi, note.degree, note.octave, this.melody.mode);
-        this.audio.playSingleNote(midi, 0.7, 0.75);
+        this.audio.playSingleNote(midi, 0.7, 0.75, this.currentVoice());
       } else if (this.isUnifiedMode()) {
         this.handleSlotClick(idx);
       }
@@ -921,12 +933,12 @@ class TonicApp {
       this.cursor = firstWrongIdx;
       const wrongNote = notes[firstWrongIdx];
       const midi = degreeToMidi(this.tonicMidi, wrongNote.degree, wrongNote.octave, this.melody.mode);
-      this.audio.playSingleNote(midi, 0.55, 0.68);
+      this.audio.playSingleNote(midi, 0.55, 0.68, this.currentVoice());
       this.showStatusToast(`#${firstWrongIdx + 1} isn't 1 — listen for rest`, { durationMs: 2500 });
     } else if (firstVerifiedIdx !== null) {
       const tonicNote = notes[firstVerifiedIdx];
       const midi = degreeToMidi(this.tonicMidi, 1, tonicNote.octave, this.melody.mode);
-      this.audio.playSingleNote(midi, 0.65, 0.74);
+      this.audio.playSingleNote(midi, 0.65, 0.74, this.currentVoice());
       if (this.verifiedHomeIndices.has(this.cursor)) {
         this.advanceCursorToNextOpen();
       }
@@ -1358,6 +1370,7 @@ class TonicApp {
       mode: this.melody.mode,
       bpm: this.melody.bpm || 104,
       speedMultiplier: this.progress.settings.speed,
+      voice: this.currentVoice(),
       onNoteStart: (idx) => {
         this.playingIndex = idx;
         this.renderTransport();
@@ -1403,6 +1416,7 @@ class TonicApp {
       mode: this.melody.mode,
       bpm: this.melody.bpm || 104,
       speedMultiplier: this.progress.settings.speed,
+      voice: this.currentVoice(),
       onNoteStart: (idx) => {
         this.playingIndex = idx;
         this.renderTransport();
@@ -1465,7 +1479,7 @@ class TonicApp {
         this.playNoteResolution(idx);
       } else {
         const midi = degreeToMidi(this.tonicMidi, note.degree, note.octave, this.melody.mode);
-        this.audio.playSingleNote(midi, 0.7);
+        this.audio.playSingleNote(midi, 0.7, 0.72, this.currentVoice());
       }
       return;
     }
@@ -1488,7 +1502,7 @@ class TonicApp {
       if (idx === 0) {
         const note = this.melody.notes[0];
         const midi = degreeToMidi(this.tonicMidi, note.degree, note.octave, this.melody.mode);
-        this.audio.playSingleNote(midi, 0.7, 0.75);
+        this.audio.playSingleNote(midi, 0.7, 0.75, this.currentVoice());
       }
       return;
     }
@@ -1497,7 +1511,7 @@ class TonicApp {
     if (this.verifiedHomeIndices.has(idx)) {
       const note = this.melody.notes[idx];
       const midi = degreeToMidi(this.tonicMidi, 1, note.octave, this.melody.mode);
-      this.audio.playSingleNote(midi, 0.6, 0.72);
+      this.audio.playSingleNote(midi, 0.6, 0.72, this.currentVoice());
     }
 
     this.cursor = idx;
@@ -1854,7 +1868,7 @@ class TonicApp {
       if (!step) {
         this.toastTimer = setTimeout(() => this.hideResolutionStrip(), 900);
       }
-    });
+    }, this.currentVoice());
   }
 
   // =========================================================================
@@ -2010,7 +2024,7 @@ class TonicApp {
     if (key === 'r') { e.preventDefault(); this.playCurrentMelody(); return; }
     if (key === 'l') { e.preventDefault(); this.toggleLoop(); return; }
     if (key === 'd') { e.preventDefault(); this.toggleDrone(); return; }
-    if (key === 't') { e.preventDefault(); this.audio.playTonicAnchor(this.tonicMidi, this.melody.mode); return; }
+    if (key === 't') { e.preventDefault(); this.audio.playTonicAnchor(this.tonicMidi, this.currentVoice()); return; }
     if (key === 'g') { e.preventDefault(); this.openColorsModal(); return; }
 
     if (e.key === 'Enter') {

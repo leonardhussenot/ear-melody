@@ -104,31 +104,54 @@ export function computeContour(notes, mode = 'major') {
 
 /**
  * Choose a comfortable random tonic MIDI so the melody stays in a pleasant
- * listening/singing register (~G3 to G5, MIDI 55..79).
+ * listening/singing register (~G3 to G5, MIDI 55..79), or a true 4-string
+ * electric/upright bass register (~F♯1 to G3, MIDI 30..55) for AirPods.
  */
-export function pickComfortableTonic(notes, mode = 'major', avoidTonicMidi = null) {
+export function pickComfortableTonic(notes, mode = 'major', avoidTonicMidi = null, register = 'melody') {
   const rels = notes.map((n) => noteRelativeSemitone(n, mode));
   const minRel = Math.min(...rels);
   const maxRel = Math.max(...rels);
 
-  // Ideal window: MIDI 55 (G3) to 79 (G5), tonic ideally around C4 (60)
-  const lowBound = Math.max(55, 55 - minRel);
-  const highBound = Math.min(67, 79 - maxRel);
+  const isBass = register === 'bass';
+  // Melody: MIDI 55 (G3) to 79 (G5), tonic 55..67 (fallback C4 = 60)
+  // Bass: MIDI 30 (F♯1) to 55 (G3), tonic 33..45 (A1..A2, fallback D2 = 38)
+  const lowBound = isBass
+    ? Math.max(33, 30 - minRel)
+    : Math.max(55, 55 - minRel);
+  const highBound = isBass
+    ? Math.min(45, 55 - maxRel)
+    : Math.min(67, 79 - maxRel);
 
   const candidates = [];
   for (let m = lowBound; m <= highBound; m++) {
     candidates.push(m);
   }
   if (candidates.length === 0) {
-    return 60; // fallback C4
+    return isBass ? 38 : 60;
   }
 
   const filtered = avoidTonicMidi !== null && candidates.length > 1
-    ? candidates.filter((m) => m !== avoidTonicMidi && Math.abs(m - avoidTonicMidi) !== 12)
+    ? candidates.filter(
+      (m) => m !== avoidTonicMidi
+        && Math.abs(m - avoidTonicMidi) !== 12
+        && (((m - avoidTonicMidi) % 12) + 12) % 12 !== 0
+    )
     : candidates;
 
   const pool = filtered.length > 0 ? filtered : candidates;
   return pool[Math.floor(Math.random() * pool.length)];
+}
+
+/**
+ * Shift a tonic MIDI by whole octaves so its pitch class stays locked while
+ * fitting comfortably inside the active register ('melody' or 'bass').
+ */
+export function fitTonicToRegister(tonicMidi, register = 'melody') {
+  const [minTonic, maxTonic] = register === 'bass' ? [33, 45] : [55, 67];
+  let m = tonicMidi;
+  while (m < minTonic) m += 12;
+  while (m > maxTonic) m -= 12;
+  return m;
 }
 
 /**

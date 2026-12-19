@@ -66,40 +66,57 @@ function weightedPick(items, weightFn) {
 }
 
 /**
- * Build candidate pitch pool (degree + octave) for a level.
+ * Build candidate pitch pool (degree + octave) for a level and register.
  */
-function buildPitchPool(level) {
+function buildPitchPool(level, register = 'melody') {
   const pool = [];
+  const hasEntry = (deg, oct) => pool.some((p) => p.degree === deg && p.octave === oct);
+  const add = (deg, oct) => {
+    if (!hasEntry(deg, oct)) pool.push({ degree: deg, octave: oct });
+  };
+
   for (const degree of level.allowedDegrees) {
-    pool.push({ degree, octave: 0 });
+    add(degree, 0);
   }
   // Allow lower 5↓ / 7↓ / upper 1↑ in higher levels for musical realism
   if (level.allowedDegrees.length >= 7) {
-    if (level.allowedDegrees.includes(5)) pool.push({ degree: 5, octave: -1 });
-    if (level.allowedDegrees.includes(7)) pool.push({ degree: 7, octave: -1 });
-    if (level.allowedDegrees.includes(1)) pool.push({ degree: 1, octave: 1 });
+    if (level.allowedDegrees.includes(5)) add(5, -1);
+    if (level.allowedDegrees.includes(7)) add(7, -1);
+    if (level.allowedDegrees.includes(1)) add(1, 1);
   } else if (level.slug === 'home-vs-open') {
     // Allow low 5↓ pickups and high 1↑ octave fanfares in pure 1·5 phrases
-    pool.push({ degree: 5, octave: -1 });
-    pool.push({ degree: 1, octave: 1 });
+    add(5, -1);
+    add(1, 1);
   } else if (level.slug === 'core-pillars') {
     // Allow low 5↓ in triad fanfares occasionally
-    pool.push({ degree: 5, octave: -1 });
+    add(5, -1);
+  }
+
+  // Idiomatic bass vocabulary: low 5↓ in any level allowing 5, plus low 6↓ in 7-note scales
+  if (register === 'bass') {
+    if (level.allowedDegrees.includes(5)) add(5, -1);
+    if (level.allowedDegrees.length >= 7 && level.allowedDegrees.includes(6)) {
+      add(6, -1);
+    }
   }
   return pool;
 }
 
 /**
  * Generate a fresh, musically idiomatic phrase tailored to a level.
- * Optionally accepts `{ progress, degreeWeights }` to softly bias practice
- * toward scale degrees the learner misses most, while preserving natural
- * stepwise voice-leading and cadences.
+ * Optionally accepts `{ progress, degreeWeights, register }` to softly bias
+ * practice toward scale degrees the learner misses most, while preserving
+ * natural voice-leading and cadences.
  */
 export function generateFreshMelody(levelId, options = {}) {
   const level = getLevelById(levelId);
   const [minLen, maxLen] = level.lengthRange;
   const length = randInt(minLen, maxLen);
-  const pool = buildPitchPool(level);
+  const register = options?.register === 'bass' || options?.register === 'melody'
+    ? options.register
+    : (Math.random() < 0.30 ? 'bass' : 'melody');
+  const isBass = register === 'bass';
+  const pool = buildPitchPool(level, register);
   const mode = level.mode;
   const degreeWeights = options?.degreeWeights
     || (options?.progress ? getDegreeWeights(options.progress, mode, level.allowedDegrees) : null);
@@ -157,11 +174,20 @@ export function generateFreshMelody(levelId, options = {}) {
 
       let voiceWeight;
       if (dist === 0) {
-        // Avoid too many consecutive identical notes (except occasional expressive repeat)
-        voiceWeight = level.taskType === 'contour' ? 1.1 : i === 1 ? 0.55 : 0.28;
+        // Avoid too many consecutive identical notes (except occasional groove root double-hits in bass)
+        voiceWeight = level.taskType === 'contour'
+          ? 1.1
+          : isBass && i <= 2
+            ? 1.15
+            : i === 1
+              ? 0.55
+              : 0.28;
       } else if (dist <= 3) {
         // Stepwise motion (1–3 semitones) is the backbone of natural melodies
-        voiceWeight = 4.2;
+        voiceWeight = isBass ? 3.2 : 4.2;
+      } else if (isBass && (dist === 5 || dist === 7)) {
+        // Idiomatic fourth / fifth bass leaps
+        voiceWeight = 2.2;
       } else if (dist <= 5) {
         // Triad leaps (4–5 semitones)
         voiceWeight = 2.5;
@@ -170,7 +196,7 @@ export function generateFreshMelody(levelId, options = {}) {
         voiceWeight = level.allowedDegrees.length >= 7 || level.slug === 'home-vs-open' ? 1.1 : 0.7;
       } else {
         // Wide octave leaps rare
-        voiceWeight = !level.defaultDrone && dist === 12 ? 0.45 : 0.12;
+        voiceWeight = !level.defaultDrone && dist === 12 ? 0.45 : isBass && dist === 12 ? 0.35 : 0.12;
       }
 
       if (!degreeWeights) return voiceWeight;
@@ -222,13 +248,16 @@ export function generateFreshMelody(levelId, options = {}) {
     }
   }
 
-  const descriptor = mode === 'minor' ? 'Fresh Minor Phrase' : 'Fresh Musical Phrase';
+  const descriptor = isBass
+    ? (mode === 'minor' ? 'Fresh Minor Bass Groove' : 'Fresh Bass Groove')
+    : (mode === 'minor' ? 'Fresh Minor Phrase' : 'Fresh Musical Phrase');
 
   return {
     id: `fresh-${levelId}-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
     title: descriptor,
-    composer: 'Generated Motif',
+    composer: isBass ? 'Generated Bass Line' : 'Generated Motif',
     isFamiliar: false,
+    register: isBass ? 'bass' : 'melody',
     mode,
     bpm: mode === 'minor' ? 98 : level.id <= 2 ? 96 : 104,
     insight: buildFreshInsight(notes, mode),

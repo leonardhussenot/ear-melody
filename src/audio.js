@@ -53,6 +53,10 @@ export class AudioEngine {
       const delayR = this.ctx.createDelay(0.5);
       delayR.delayTime.value = 0.173;
 
+      const reverbHighpass = this.ctx.createBiquadFilter();
+      reverbHighpass.type = 'highpass';
+      reverbHighpass.frequency.value = 240;
+
       const dampFilter = this.ctx.createBiquadFilter();
       dampFilter.type = 'lowpass';
       dampFilter.frequency.value = 1800;
@@ -60,7 +64,8 @@ export class AudioEngine {
       const fbGain = this.ctx.createGain();
       fbGain.gain.value = 0.22;
 
-      this.melodyBus.connect(dampFilter);
+      this.melodyBus.connect(reverbHighpass);
+      reverbHighpass.connect(dampFilter);
       dampFilter.connect(delayL);
       dampFilter.connect(delayR);
       delayL.connect(fbGain);
@@ -83,15 +88,97 @@ export class AudioEngine {
   }
 
   /**
-   * Play a single warm felt-piano / electric-piano voice at a scheduled Web Audio time.
+   * Play a single voice (warm felt-piano or AirPods-tuned fingerstyle bass)
+   * at a scheduled Web Audio time.
    */
-  scheduleVoice(midi, startTime, durationSec, velocity = 0.72) {
+  scheduleVoice(midi, startTime, durationSec, velocity = 0.72, voice = 'piano') {
     const ctx = this.ensureContext();
     const freq = midiToFreq(midi);
 
     const voiceGain = ctx.createGain();
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
+
+    if (voice === 'bass') {
+      // Warm fingerstyle electric/upright bass tuned for AirPods (solid sub + natural pluck overtones)
+      filter.frequency.setValueAtTime(Math.min(Math.max(freq * 7.2, 420), 1300), startTime);
+      filter.frequency.exponentialRampToValueAtTime(
+        Math.max(freq * 2.7, 185),
+        startTime + Math.min(0.20, Math.max(0.10, durationSec * 0.55))
+      );
+      filter.Q.value = 1.1;
+
+      const osc1 = ctx.createOscillator();
+      osc1.type = 'sine';
+      osc1.frequency.setValueAtTime(freq, startTime);
+
+      const osc2 = ctx.createOscillator();
+      osc2.type = 'sawtooth';
+      osc2.frequency.setValueAtTime(freq, startTime);
+      osc2.detune.setValueAtTime(1.5, startTime);
+
+      const osc3 = ctx.createOscillator();
+      osc3.type = 'triangle';
+      osc3.frequency.setValueAtTime(freq, startTime);
+      osc3.detune.setValueAtTime(-1.5, startTime);
+
+      const osc4 = ctx.createOscillator();
+      osc4.type = 'sine';
+      osc4.frequency.setValueAtTime(freq * 2, startTime);
+
+      const g1 = ctx.createGain();
+      g1.gain.value = 0.58;
+      const g2 = ctx.createGain();
+      g2.gain.value = 0.28;
+      const g3 = ctx.createGain();
+      g3.gain.value = 0.26;
+      const g4 = ctx.createGain();
+      g4.gain.setValueAtTime(0.15, startTime);
+      g4.gain.exponentialRampToValueAtTime(0.04, startTime + Math.min(0.28, durationSec + 0.05));
+
+      osc1.connect(g1);
+      osc2.connect(g2);
+      osc3.connect(g3);
+      osc4.connect(g4);
+      g1.connect(filter);
+      g2.connect(filter);
+      g3.connect(filter);
+      g4.connect(filter);
+      filter.connect(voiceGain);
+      voiceGain.connect(this.melodyBus);
+
+      const peak = 0.48 * velocity;
+      const sustain = Math.max(0.14 * velocity, peak * 0.58);
+      const release = 0.095;
+      const stopTime = startTime + durationSec + release + 0.04;
+
+      voiceGain.gain.setValueAtTime(0.0001, startTime);
+      voiceGain.gain.linearRampToValueAtTime(peak, startTime + 0.010);
+      voiceGain.gain.exponentialRampToValueAtTime(sustain, startTime + Math.max(0.08, durationSec));
+      voiceGain.gain.exponentialRampToValueAtTime(0.0001, stopTime);
+
+      osc1.start(startTime);
+      osc2.start(startTime);
+      osc3.start(startTime);
+      osc4.start(startTime);
+      osc1.stop(stopTime + 0.02);
+      osc2.stop(stopTime + 0.02);
+      osc3.stop(stopTime + 0.02);
+      osc4.stop(stopTime + 0.02);
+
+      const handle = { oscs: [osc1, osc2, osc3, osc4], gain: voiceGain };
+      this.activeVoices.add(handle);
+      osc1.onended = () => {
+        this.activeVoices.delete(handle);
+        try {
+          voiceGain.disconnect();
+        } catch {
+          // already disconnected
+        }
+      };
+      return;
+    }
+
     // Brighter on attack, mellows out like felt piano strings
     filter.frequency.setValueAtTime(Math.min(freq * 6.5, 4200), startTime);
     filter.frequency.exponentialRampToValueAtTime(
@@ -164,26 +251,31 @@ export class AudioEngine {
   /**
    * Immediately play one note for user audition/feedback.
    */
-  playSingleNote(midi, durationSec = 0.65, velocity = 0.72) {
+  playSingleNote(midi, durationSec = 0.65, velocity = 0.72, voice = 'piano') {
     const ctx = this.ensureContext();
-    this.scheduleVoice(midi, ctx.currentTime + 0.01, durationSec, velocity);
+    this.scheduleVoice(midi, ctx.currentTime + 0.01, durationSec, velocity, voice);
   }
 
   /**
    * Play a pure tonic (1) reference voiced in warm octaves (no 3 or 5 overtones
-   * competing with melody hearing on small phone speakers).
+   * competing with melody hearing).
    */
-  playTonicAnchor(tonicMidi) {
+  playTonicAnchor(tonicMidi, voice = 'piano') {
     const ctx = this.ensureContext();
     const t = ctx.currentTime + 0.02;
-    this.scheduleVoice(tonicMidi - 12, t, 1.1, 0.38);
-    this.scheduleVoice(tonicMidi, t + 0.015, 1.15, 0.76);
+    if (voice === 'bass' || tonicMidi < 50) {
+      this.scheduleVoice(tonicMidi, t, 1.05, 0.80, 'bass');
+      this.scheduleVoice(tonicMidi + 12, t + 0.015, 1.0, 0.36, 'piano');
+      return;
+    }
+    this.scheduleVoice(tonicMidi - 12, t, 1.1, 0.38, 'piano');
+    this.scheduleVoice(tonicMidi, t + 0.015, 1.15, 0.76, 'piano');
   }
 
   /**
    * Play a functional resolution from a scale degree step-by-step back to 1.
    */
-  playResolution(tonicMidi, degree, octave = 0, mode = 'major', onStep = null) {
+  playResolution(tonicMidi, degree, octave = 0, mode = 'major', onStep = null, voice = 'piano') {
     this.stopMelody();
     const ctx = this.ensureContext();
     const path = getResolutionPath(degree, octave, mode);
@@ -197,7 +289,7 @@ export class AudioEngine {
       const dur = isLast ? 0.85 : isFirst ? 0.48 : 0.34;
       const vel = isFirst ? 0.8 : isLast ? 0.72 : 0.62;
 
-      this.scheduleVoice(midi, ctx.currentTime + offset, dur, vel);
+      this.scheduleVoice(midi, ctx.currentTime + offset, dur, vel, voice);
 
       if (onStep) {
         const timer = setTimeout(() => {
@@ -228,6 +320,7 @@ export class AudioEngine {
     mode = 'major',
     bpm = 104,
     speedMultiplier = 1.0,
+    voice = 'piano',
     onNoteStart = null,
     onPlaybackEnd = null,
   }) {
@@ -238,6 +331,7 @@ export class AudioEngine {
 
     const effectiveBpm = bpm * speedMultiplier;
     const secPerBeat = 60 / effectiveBpm;
+    const gate = voice === 'bass' ? 0.86 : 0.92;
 
     const schedulePass = () => {
       if (this.playbackGeneration !== gen) return;
@@ -247,12 +341,12 @@ export class AudioEngine {
       notes.forEach((note, idx) => {
         const startOffset = beatCursor * secPerBeat;
         const noteBeats = note.beats || 1;
-        const durationSec = Math.max(0.18, noteBeats * secPerBeat * 0.92);
+        const durationSec = Math.max(0.15, noteBeats * secPerBeat * gate);
         const midi = degreeToMidi(tonicMidi, note.degree, note.octave || 0, mode);
 
         // Gentle phrasing accent on first note & longer landing notes
         const velocity = idx === 0 ? 0.78 : noteBeats >= 1.5 ? 0.76 : 0.68;
-        this.scheduleVoice(midi, baseTime + startOffset, durationSec, velocity);
+        this.scheduleVoice(midi, baseTime + startOffset, durationSec, velocity, voice);
 
         const timer = setTimeout(() => {
           if (this.playbackGeneration === gen && onNoteStart) {
@@ -323,6 +417,25 @@ export class AudioEngine {
   }
 
   /**
+   * Compute pure-1 drone octave frequencies separated cleanly from bass lines
+   * so low-register rounds have zero infrasonic rumble or low-end masking.
+   */
+  getDroneFreqs(tonicMidi) {
+    if (tonicMidi < 50) {
+      return {
+        subFreq: midiToFreq(tonicMidi),
+        rootFreq: midiToFreq(tonicMidi + 12),
+        midFreq: midiToFreq(tonicMidi + 24),
+      };
+    }
+    return {
+      rootFreq: midiToFreq(tonicMidi - 12),
+      subFreq: midiToFreq(tonicMidi - 24),
+      midFreq: midiToFreq(tonicMidi),
+    };
+  }
+
+  /**
    * Start or retune the continuous warm cello/tanpura-like tonic drone.
    */
   startDrone(tonicMidi, volume = this.droneVolume) {
@@ -331,12 +444,11 @@ export class AudioEngine {
     this.droneVolume = volume;
     this.droneActive = true;
 
+    const { rootFreq, subFreq, midFreq } = this.getDroneFreqs(tonicMidi);
+
     // Smoothly retune existing drone if already running (pure 1 octaves — no 5th!)
     if (this.droneNodes) {
       const now = ctx.currentTime;
-      const rootFreq = midiToFreq(tonicMidi - 12);
-      const subFreq = midiToFreq(tonicMidi - 24);
-      const midFreq = midiToFreq(tonicMidi);
 
       this.droneNodes.oscMainA.frequency.setTargetAtTime(rootFreq, now, 0.08);
       this.droneNodes.oscMainB.frequency.setTargetAtTime(rootFreq, now, 0.08);
@@ -347,9 +459,6 @@ export class AudioEngine {
     }
 
     const now = ctx.currentTime;
-    const rootFreq = midiToFreq(tonicMidi - 12);
-    const subFreq = midiToFreq(tonicMidi - 24);
-    const midFreq = midiToFreq(tonicMidi);
 
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';

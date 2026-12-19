@@ -6,6 +6,7 @@ import {
   computeContour,
   degreeToMidi,
   deriveContourFromHeights,
+  fitTonicToRegister,
   formatDegree,
   getKeyName,
   getResolutionPath,
@@ -175,11 +176,12 @@ test('theory: gradeDegreeAttempt performs octave-agnostic grading and reports mi
   assert.equal(grade.perSlot[2].isCorrect, false);
 });
 
-test('melodies: 130-melody library satisfies all 9 level constraints and stays <= 9 notes', () => {
-  assert.equal(FAMILIAR_MELODIES.length, 130);
+test('melodies: 160-melody library satisfies all 9 level constraints including 30 bass lines', () => {
+  assert.equal(FAMILIAR_MELODIES.length, 160);
 
   const ids = new Set();
   const seqs = new Set();
+  let bassCount = 0;
   for (const melody of FAMILIAR_MELODIES) {
     assert.ok(!ids.has(melody.id), `Duplicate melody id: ${melody.id}`);
     ids.add(melody.id);
@@ -214,16 +216,73 @@ test('melodies: 130-melody library satisfies all 9 level constraints and stays <
       }
     }
 
-    // Tonic picking keeps notes in comfortable register
-    const tonic = pickComfortableTonic(melody.notes, melody.mode);
-    const midis = melody.notes.map((nt) => degreeToMidi(tonic, nt.degree, nt.octave, melody.mode));
-    assert.ok(Math.min(...midis) >= 48 && Math.max(...midis) <= 84, `${melody.id} pitch range unreasonable`);
+    if (melody.register === 'bass') {
+      bassCount += 1;
+      const bassTonic = pickComfortableTonic(melody.notes, melody.mode, null, 'bass');
+      const bassMidis = melody.notes.map((nt) => degreeToMidi(bassTonic, nt.degree, nt.octave, melody.mode));
+      assert.ok(
+        Math.min(...bassMidis) >= 28 && Math.max(...bassMidis) <= 58,
+        `${melody.id} bass pitch range out of bounds: ${Math.min(...bassMidis)}..${Math.max(...bassMidis)}`
+      );
+    } else {
+      // Tonic picking keeps melody notes in comfortable register
+      const tonic = pickComfortableTonic(melody.notes, melody.mode);
+      const midis = melody.notes.map((nt) => degreeToMidi(tonic, nt.degree, nt.octave, melody.mode));
+      assert.ok(Math.min(...midis) >= 48 && Math.max(...midis) <= 84, `${melody.id} pitch range unreasonable`);
+    }
   }
 
-  // Every level (1..8) must have a rich pool of familiar melodies
+  assert.equal(bassCount, 30, 'Expected exactly 30 curated bass lines');
+
+  // Every level (1..9) must have a rich pool of familiar melodies and >= 4 bass lines
   for (const lvl of LEVELS) {
     const matches = getFamiliarMelodiesForLevel(lvl.id);
     assert.ok(matches.length >= 10, `Level ${lvl.id} only has ${matches.length} familiar melodies`);
+    const levelBass = matches.filter((m) => m.register === 'bass');
+    assert.ok(levelBass.length >= 4, `Level ${lvl.id} only has ${levelBass.length} bass lines`);
+  }
+});
+
+test('theory: bass register tonic selection and Key-Lock octave fitting preserve pitch class', () => {
+  const sample = [{ degree: 1, octave: 0, beats: 1 }, { degree: 5, octave: -1, beats: 1 }];
+  for (let i = 0; i < 30; i++) {
+    const t = pickComfortableTonic(sample, 'major', null, 'bass');
+    assert.ok(t >= 33 && t <= 45, `Bass tonic ${t} outside A1..A2 (33..45)`);
+    const avoided = pickComfortableTonic(sample, 'major', 60, 'bass'); // avoid C
+    assert.notEqual(avoided % 12, 0, 'Should avoid same pitch class when switching from C4 to bass');
+  }
+
+  // fitTonicToRegister preserves pitch class across octaves
+  const lockedBass = fitTonicToRegister(60, 'bass'); // C4 -> C2 (36)
+  assert.equal(lockedBass, 36);
+  assert.equal(lockedBass % 12, 60 % 12);
+
+  const lockedMelody = fitTonicToRegister(38, 'melody'); // D2 -> D4 (62)
+  assert.equal(lockedMelody, 62);
+  assert.equal(lockedMelody % 12, 38 % 12);
+
+  assert.equal(fitTonicToRegister(45, 'bass'), 45);
+  assert.equal(fitTonicToRegister(55, 'melody'), 55);
+});
+
+test('generator: fresh bass grooves obey level constraints and register tagging', () => {
+  for (const lvl of LEVELS) {
+    for (let i = 0; i < 20; i++) {
+      const m = generateFreshMelody(lvl.id, { register: 'bass' });
+      assert.equal(m.register, 'bass');
+      assert.equal(m.mode, lvl.mode);
+      assert.ok(m.notes.length >= lvl.lengthRange[0] && m.notes.length <= lvl.lengthRange[1]);
+      for (const nt of m.notes) {
+        assert.ok(lvl.allowedDegrees.includes(nt.degree));
+      }
+      if (lvl.slug === 'home-vs-open') {
+        assert.ok(m.notes.some((nt) => nt.degree === 1));
+        assert.ok(m.notes.some((nt) => nt.degree === 5));
+      }
+      if (lvl.taskType === 'find-root' || lvl.taskType === 'root-then-transcribe') {
+        assert.ok(m.notes.some((nt) => nt.degree === 1));
+      }
+    }
   }
 });
 
