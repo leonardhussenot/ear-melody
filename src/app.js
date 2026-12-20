@@ -38,13 +38,14 @@ const DRAG_THRESHOLD_PX = 5;
 const LEVEL_TAGS = {
   1: 'Tap 1s · Drone',
   2: 'Drag contour line',
-  3: 'Home vs Open',
-  4: 'Triad · 1 3 5',
-  5: 'Stepwise · 1–5',
-  6: 'Full major · 1–7',
-  7: 'No drone · Check 1',
-  8: 'Minor + drone',
-  9: 'Full minor · solo',
+  3: '1 note · Blend vs 5th',
+  4: 'Home vs Open phrases',
+  5: 'Triad · 1 3 5',
+  6: 'Stepwise · 1–5',
+  7: 'Full major · 1–7',
+  8: 'No drone · Check 1',
+  9: 'Minor + drone',
+  10: 'Full minor · solo',
 };
 
 class TonicApp {
@@ -66,7 +67,10 @@ class TonicApp {
     this.tonicMidi = 60;
     this.droneEnabled = this.level.defaultDrone;
     this.playingIndex = -1;
-    this.playingPass = null; // 'actual' | 'yours' | null
+    this.playingPass = null; // 'actual' | 'yours' | 'cadence' | null
+    this.needsCadence = false;
+    this.lastFlashKey = null;
+    this.flashChoice = null;
     this.toastTimer = null;
 
     // Answering state
@@ -99,6 +103,10 @@ class TonicApp {
     this.syncSourceControls();
     this.renderMenuView();
     this.showView('menu');
+  }
+
+  isFlashMode() {
+    return this.level.taskType === 'flash-single';
   }
 
   isUnifiedMode() {
@@ -156,6 +164,7 @@ class TonicApp {
       droneBtn: document.getElementById('drone-btn'),
       droneLabel: document.getElementById('drone-label'),
       tonicBtn: document.getElementById('tonic-btn'),
+      cadenceBtn: document.getElementById('cadence-btn'),
       loopBtn: document.getElementById('loop-btn'),
       speedBtn: document.getElementById('speed-btn'),
       speedLabel: document.getElementById('speed-label'),
@@ -165,6 +174,10 @@ class TonicApp {
       melodyTag: document.getElementById('melody-tag'),
 
       // Visual Stage
+      flashStage: document.getElementById('flash-stage'),
+      flashOrb: document.getElementById('flash-orb'),
+      flashOrbSymbol: document.getElementById('flash-orb-symbol'),
+      flashOrbSub: document.getElementById('flash-orb-sub'),
       contourFrame: document.getElementById('contour-frame'),
       contourSvg: document.getElementById('contour-svg'),
       slotsContainer: document.getElementById('slots-container'),
@@ -176,6 +189,8 @@ class TonicApp {
       tapPromptText: document.getElementById('tap-prompt-text'),
       noOnesBtn: document.getElementById('no-ones-btn'),
       rootTryFeedback: document.getElementById('root-try-feedback'),
+      flashPad: document.getElementById('flash-pad'),
+      flashBtns: Array.from(document.querySelectorAll('[data-flash-degree]')),
       degreePad: document.getElementById('degree-pad'),
 
       // Post-Check Feedback
@@ -273,6 +288,7 @@ class TonicApp {
     this.el.tonicBtn.addEventListener('click', () => {
       this.audio.playTonicAnchor(this.tonicMidi, this.currentVoice());
     });
+    this.el.cadenceBtn.addEventListener('click', () => this.playCadenceOnly());
     this.el.loopBtn.addEventListener('click', () => this.toggleLoop());
     this.el.speedBtn.addEventListener('click', () => this.cycleSpeed());
     this.el.titleVisBtn.addEventListener('click', () => {
@@ -298,8 +314,12 @@ class TonicApp {
       }
     });
 
-    // Level 1 toggle
+    // Level 1 toggle & Level 3 single-note flash buttons
     this.el.noOnesBtn.addEventListener('click', () => this.toggleNoOnes());
+    this.el.flashOrb.addEventListener('click', () => this.togglePlay());
+    this.el.flashBtns.forEach((btn) => {
+      btn.addEventListener('click', () => this.handleFlashAnswer(Number(btn.dataset.flashDegree)));
+    });
 
     // Post-check comparison
     this.el.hearYoursBtn.addEventListener('click', () => this.togglePlayYours());
@@ -355,7 +375,7 @@ class TonicApp {
     this.el.speedLabel.textContent = SPEED_LABELS[speed] || `${speed}×`;
     this.el.loopBtn.classList.toggle('active', loop);
     this.el.loopBtn.setAttribute('aria-pressed', String(loop));
-    this.audio.setLoop(loop);
+    this.audio.setLoop(this.isFlashMode() ? false : loop);
   }
 
   showView(viewName) {
@@ -507,6 +527,7 @@ class TonicApp {
   openLevel(levelId) {
     this.audio.stopMelody();
     this.level = getLevelById(levelId);
+    this.melody = null;
     this.progress.currentLevelId = levelId;
     saveProgress(this.progress);
 
@@ -540,14 +561,22 @@ class TonicApp {
     this.dragState = null;
     this.hideResolutionStrip();
 
+    const prevKeyClass = this.melody && this.tonicMidi !== null
+      ? ((this.tonicMidi % 12) + 12) % 12
+      : null;
+    const prevMode = this.melody?.mode || null;
+
     const melody = pickMelodyForLevel(
       this.level.id,
       'mixed',
       this.recentMelodyIds,
-      { progress: this.progress }
+      { progress: this.progress, lastFlashKey: this.lastFlashKey }
     );
     this.melody = melody;
     this.recentMelodyIds = [...this.recentMelodyIds, melody.id].slice(-14);
+    if (this.isFlashMode() && melody.notes[0]) {
+      this.lastFlashKey = `${melody.notes[0].degree}:${melody.notes[0].octave || 0}`;
+    }
 
     const register = this.currentRegister();
     if (this.progress.settings.newKeyEachRound || !this.tonicMidi) {
@@ -555,6 +584,11 @@ class TonicApp {
     } else {
       this.tonicMidi = fitTonicToRegister(this.tonicMidi, register);
     }
+
+    const nextKeyClass = ((this.tonicMidi % 12) + 12) % 12;
+    const keyChanged = prevKeyClass === null || nextKeyClass !== prevKeyClass || melody.mode !== prevMode;
+    this.needsCadence = Boolean(this.level.autoCadence && keyChanged);
+    this.flashChoice = null;
 
     const n = melody.notes.length;
     this.noOnesSelected = false;
@@ -573,11 +607,12 @@ class TonicApp {
       this.audio.stopDrone();
     }
 
+    const isFlash = this.isFlashMode();
     this.el.rootTryFeedback.classList.add('hidden');
     this.el.feedbackPanel.classList.add('hidden');
     this.el.inputZone.classList.remove('hidden');
-    this.el.dockLeftAnswering.classList.remove('hidden');
-    this.el.checkBtn.classList.remove('hidden');
+    this.el.dockLeftAnswering.classList.toggle('hidden', isFlash);
+    this.el.checkBtn.classList.toggle('hidden', isFlash);
     this.el.nextBtn.classList.add('hidden');
 
     this.renderHeader();
@@ -585,8 +620,11 @@ class TonicApp {
     this.renderTransport();
     this.renderDegreePad();
     this.renderInputVisibility();
-    this.renderSlots();
-    this.renderContourSvg();
+    this.renderFlashStage();
+    if (!isFlash) {
+      this.renderSlots();
+      this.renderContourSvg();
+    }
     this.updateActionButtons();
     this.syncSourceControls();
 
@@ -663,13 +701,14 @@ class TonicApp {
     this.el.droneBtn.classList.toggle('active', this.droneEnabled);
     this.el.droneBtn.setAttribute('aria-pressed', String(this.droneEnabled));
     this.el.droneLabel.textContent = 'Drone';
+    this.el.cadenceBtn.classList.toggle('active', this.playingPass === 'cadence');
 
     if (this.el.hearYoursBtn) {
       this.el.hearYoursBtn.textContent = playingYours ? '■ Stop' : '▶ Yours';
       this.el.hearYoursBtn.classList.toggle('active', playingYours);
     }
 
-    // Show optional "Check 1" helper pill on no-drone transcription levels (L6 & L8)
+    // Show optional "Check 1" helper pill on no-drone transcription levels (L8 & L10)
     const showCheckHome = this.isUnifiedMode() && !this.level.defaultDrone && !this.submitted;
     this.el.checkHomeBtn.classList.toggle('hidden', !showCheckHome);
   }
@@ -700,10 +739,18 @@ class TonicApp {
   renderInputVisibility() {
     const task = this.level.taskType;
     const isFindRoot = task === 'find-root';
+    const isFlash = task === 'flash-single';
     const isUnified = this.isUnifiedMode();
     const isContour = task === 'contour';
 
+    this.el.flashStage.classList.toggle('hidden', !isFlash);
+    this.el.contourFrame.classList.toggle('hidden', isFlash);
+    this.el.slotsContainer.classList.toggle('hidden', isFlash);
+    this.el.loopBtn.classList.toggle('hidden', isFlash);
+    this.el.speedBtn.classList.toggle('hidden', isFlash);
+
     this.el.tapPrompt.classList.toggle('hidden', !isFindRoot);
+    this.el.flashPad.classList.toggle('hidden', !isFlash);
     this.el.degreePad.classList.toggle('hidden', !isUnified);
     this.el.noOnesBtn.classList.toggle('hidden', !isFindRoot);
 
@@ -716,6 +763,41 @@ class TonicApp {
       this.el.tapPromptText.innerHTML = 'Tap every <strong>1 (Home)</strong> above';
     }
     this.el.checkLabel.textContent = 'Check';
+  }
+
+  renderFlashStage() {
+    if (!this.isFlashMode() || !this.melody) return;
+    const note = this.melody.notes[0];
+    const orb = this.el.flashOrb;
+    const sym = this.el.flashOrbSymbol;
+    const sub = this.el.flashOrbSub;
+
+    orb.classList.remove('playing', 'cadence', 'correct', 'wrong');
+
+    if (this.submitted) {
+      const ok = this.flashChoice === note.degree;
+      orb.classList.add(ok ? 'correct' : 'wrong');
+      sym.textContent = formatDegree(note.degree, this.melody.mode, note.octave, true);
+      sub.textContent = note.degree === 1
+        ? (ok ? 'Home · Blended' : 'Was 1 · Home')
+        : (ok ? 'Open · Power 5th' : `Was ${formatDegree(note.degree, this.melody.mode, note.octave, true)} · Open`);
+      return;
+    }
+
+    if (this.playingPass === 'cadence') {
+      orb.classList.add('cadence');
+      sym.textContent = 'I–V–I';
+      sub.textContent = 'Locking key…';
+    } else if (this.playingIndex === 0) {
+      orb.classList.add('playing');
+      sym.textContent = '♪';
+      sub.textContent = this.currentRegister() === 'bass' ? 'Bass · Blend or 5th?' : 'Blend or 5th?';
+    } else {
+      sym.textContent = '?';
+      sub.textContent = this.needsCadence
+        ? 'Tap Play · I–V–I + note'
+        : (this.currentRegister() === 'bass' ? 'Bass · Tap Play or answer' : 'Tap Play or answer');
+    }
   }
 
   // =========================================================================
@@ -1350,12 +1432,38 @@ class TonicApp {
       this.audio.stopMelody();
       this.playingIndex = -1;
       this.playingPass = null;
+      this.hideResolutionStrip();
       this.renderTransport();
-      this.renderSlots();
-      this.renderContourSvg();
+      this.renderFlashStage();
+      if (!this.isFlashMode()) {
+        this.renderSlots();
+        this.renderContourSvg();
+      }
       return;
     }
     this.playCurrentMelody();
+  }
+
+  playCadenceOnly() {
+    if (this.droneEnabled && !this.audio.droneActive) {
+      this.audio.startDrone(this.tonicMidi, this.level.droneVolume);
+    }
+    this.needsCadence = false;
+    this.playingIndex = -1;
+    this.playingPass = 'cadence';
+    this.renderTransport();
+    this.renderFlashStage();
+    this.showStatusToast('I – IV – V – I', { tone: 'info' });
+
+    this.audio.playCadence(this.tonicMidi, this.melody.mode, {
+      voice: this.currentVoice(),
+      onComplete: () => {
+        this.playingPass = null;
+        this.hideResolutionStrip();
+        this.renderTransport();
+        this.renderFlashStage();
+      },
+    });
   }
 
   playCurrentMelody() {
@@ -1363,26 +1471,55 @@ class TonicApp {
       this.audio.startDrone(this.tonicMidi, this.level.droneVolume);
     }
 
+    if (this.needsCadence && !this.submitted) {
+      this.needsCadence = false;
+      this.playingIndex = -1;
+      this.playingPass = 'cadence';
+      this.renderTransport();
+      this.renderFlashStage();
+      if (!this.isFlashMode()) {
+        this.showStatusToast('I – IV – V – I', { tone: 'info' });
+      }
+      this.audio.playCadence(this.tonicMidi, this.melody.mode, {
+        voice: this.currentVoice(),
+        onComplete: () => {
+          this.hideResolutionStrip();
+          this.startActualMelodyPlayback();
+        },
+      });
+      return;
+    }
+
+    this.startActualMelodyPlayback();
+  }
+
+  startActualMelodyPlayback() {
     this.playingPass = 'actual';
     this.audio.playMelody({
       notes: this.melody.notes,
       tonicMidi: this.tonicMidi,
       mode: this.melody.mode,
       bpm: this.melody.bpm || 104,
-      speedMultiplier: this.progress.settings.speed,
+      speedMultiplier: this.isFlashMode() ? 1.0 : this.progress.settings.speed,
       voice: this.currentVoice(),
       onNoteStart: (idx) => {
         this.playingIndex = idx;
         this.renderTransport();
-        this.renderSlots();
-        this.renderContourSvg();
+        this.renderFlashStage();
+        if (!this.isFlashMode()) {
+          this.renderSlots();
+          this.renderContourSvg();
+        }
       },
       onPlaybackEnd: () => {
         this.playingIndex = -1;
         this.playingPass = null;
         this.renderTransport();
-        this.renderSlots();
-        this.renderContourSvg();
+        this.renderFlashStage();
+        if (!this.isFlashMode()) {
+          this.renderSlots();
+          this.renderContourSvg();
+        }
       },
     });
     this.renderTransport();
@@ -1715,6 +1852,67 @@ class TonicApp {
     this.el.resolutionStrip.classList.remove('info');
   }
 
+  handleFlashAnswer(deg) {
+    if (this.submitted || !this.isFlashMode() || !this.melody) return;
+    if (!this.level.allowedDegrees.includes(deg)) return;
+
+    const note = this.melody.notes[0];
+    const isCorrect = deg === note.degree;
+    const accuracy = isCorrect ? 1 : 0;
+    const missedIndices = isCorrect ? [] : [0];
+
+    this.flashChoice = deg;
+    const wasMastered = isLevelMastered(this.progress, this.level.id);
+    this.progress = recordRoundResult(this.progress, this.level.id, accuracy, {
+      mode: this.melody.mode,
+      testedDegrees: [note.degree],
+      missedDegrees: isCorrect ? [] : [note.degree],
+      title: `1 vs 5 (${formatDegree(note.degree, this.melody.mode, note.octave, true)})`,
+    });
+    saveProgress(this.progress);
+
+    const nowMastered = isLevelMastered(this.progress, this.level.id);
+    if (!wasMastered && nowMastered && this.level.id < LEVELS.length) {
+      this.newlyMasteredLevelId = this.level.id;
+    }
+
+    this.submitted = true;
+    this.lastResult = {
+      correctCount: isCorrect ? 1 : 0,
+      totalCount: 1,
+      accuracy,
+      missedIndices,
+      resolveCursor: 0,
+    };
+
+    this.audio.stopMelody();
+    this.playingIndex = -1;
+    this.playingPass = null;
+    this.hideResolutionStrip();
+
+    this.el.inputZone.classList.add('hidden');
+    this.el.feedbackPanel.classList.remove('hidden');
+    this.el.dockLeftAnswering.classList.add('hidden');
+    this.el.checkBtn.classList.add('hidden');
+    this.el.nextBtn.classList.remove('hidden');
+
+    this.renderHeader();
+    this.renderMilestoneDots();
+    this.renderTransport();
+    this.renderFlashStage();
+    this.renderFeedbackPanel();
+
+    // Instant pedagogical audio resolution on any miss
+    if (!isCorrect) {
+      if (note.degree === 5) {
+        this.playNoteResolution(0);
+      } else {
+        this.audio.playTonicAnchor(this.tonicMidi, this.currentVoice());
+        this.showStatusToast('1 · Home — melts into the drone', { tone: 'info', durationMs: 2200 });
+      }
+    }
+  }
+
   handlePrimarySubmit() {
     if (this.submitted) {
       this.loadNewMelody({ autoplay: true });
@@ -2022,6 +2220,7 @@ class TonicApp {
 
     const key = e.key.toLowerCase();
     if (key === 'r') { e.preventDefault(); this.playCurrentMelody(); return; }
+    if (key === 'c') { e.preventDefault(); this.playCadenceOnly(); return; }
     if (key === 'l') { e.preventDefault(); this.toggleLoop(); return; }
     if (key === 'd') { e.preventDefault(); this.toggleDrone(); return; }
     if (key === 't') { e.preventDefault(); this.audio.playTonicAnchor(this.tonicMidi, this.currentVoice()); return; }
@@ -2045,6 +2244,13 @@ class TonicApp {
     if (e.key === 'Backspace') { e.preventDefault(); this.handleUndo(); return; }
 
     const task = this.level.taskType;
+    if (task === 'flash-single') {
+      if (e.key === '1' || e.key === '5') {
+        e.preventDefault();
+        this.handleFlashAnswer(Number(e.key));
+      }
+      return;
+    }
     if (task === 'find-root' && key === 'n') {
       e.preventDefault();
       this.toggleNoOnes();

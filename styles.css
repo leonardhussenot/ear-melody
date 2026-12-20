@@ -883,6 +883,137 @@ button:focus-visible,
   gap: 8px;
 }
 
+/* Level 3 Single-Note Flash Stage */
+.flash-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px 8px 14px;
+}
+
+.flash-orb {
+  width: 176px;
+  height: 176px;
+  border-radius: 50%;
+  border: 2px solid var(--border-strong);
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 12px;
+  text-align: center;
+  box-shadow: var(--shadow-soft);
+  transition: transform 0.16s ease, border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.flash-orb:active {
+  transform: scale(0.97);
+}
+
+.flash-orb.cadence {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 6px var(--accent-soft);
+}
+
+.flash-orb.playing {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 10px var(--accent-soft);
+  transform: scale(1.03);
+}
+
+.flash-orb.correct {
+  border-color: var(--sage);
+  background: var(--sage-soft);
+}
+
+.flash-orb.wrong {
+  border-color: var(--terra);
+  background: var(--terra-soft);
+}
+
+.flash-orb-symbol {
+  font-family: var(--font-mono);
+  font-size: 2.5rem;
+  font-weight: 750;
+  line-height: 1;
+  color: var(--text);
+}
+
+.flash-orb.correct .flash-orb-symbol {
+  color: var(--sage);
+}
+
+.flash-orb.wrong .flash-orb-symbol {
+  color: var(--terra);
+}
+
+.flash-orb-sub {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  line-height: 1.25;
+}
+
+.flash-pad {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.flash-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 98px;
+  padding: 14px 10px;
+  border-radius: var(--radius-md);
+  border: 1.5px solid var(--border);
+  background: var(--surface-muted);
+  color: var(--text);
+  transition: transform 0.1s ease, border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.flash-btn:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+}
+
+.flash-btn:active {
+  transform: scale(0.97);
+}
+
+.flash-btn.is-tonic {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+.flash-btn-symbol {
+  font-family: var(--font-mono);
+  font-size: 1.85rem;
+  font-weight: 750;
+  line-height: 1.05;
+}
+
+.flash-btn.is-tonic .flash-btn-symbol {
+  color: var(--accent);
+}
+
+.flash-btn-title {
+  font-size: 0.86rem;
+  font-weight: 650;
+}
+
+.flash-btn-hint {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+
 .contour-frame {
   border: 1px solid var(--border);
   background: var(--bg);
@@ -1563,11 +1694,24 @@ button:focus-visible,
     gap: 10px;
   }
 
+  .options-strip {
+    gap: 4px;
+  }
+
   .options-strip .ctrl-pill {
     min-height: 36px;
-    padding: 0 9px;
-    font-size: 0.72rem;
+    padding: 0 8px;
+    font-size: 0.71rem;
     gap: 4px;
+  }
+
+  .flash-orb {
+    width: 158px;
+    height: 158px;
+  }
+
+  .flash-btn {
+    min-height: 92px;
   }
 
   .contour-frame {
@@ -1682,6 +1826,12 @@ button:focus-visible,
 
   .degree-prof-col {
     padding: 6px 2px;
+  }
+}
+
+@media (max-width: 420px) {
+  .loop-text {
+    display: none;
   }
 }
 

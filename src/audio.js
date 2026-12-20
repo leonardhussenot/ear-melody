@@ -273,6 +273,54 @@ export class AudioEngine {
   }
 
   /**
+   * Play a gentle I-IV-V-I (or natural minor i-iv-v-i) cadence primer to lock
+   * the tonal center cleanly before listening to a note or phrase.
+   * Returns total cadence duration in ms.
+   */
+  playCadence(tonicMidi, mode = 'major', { voice = 'piano', onComplete = null } = {}) {
+    this.stopMelody();
+    const ctx = this.ensureContext();
+    const gen = ++this.playbackGeneration;
+    this.isPlaying = true;
+
+    const isBass = voice === 'bass' || tonicMidi < 50;
+    const base = isBass ? tonicMidi + 12 : tonicMidi;
+
+    const chords = mode === 'minor'
+      ? [
+        { offset: 0.04, dur: 0.30, notes: [base - 12, base, base + 3, base + 7] },
+        { offset: 0.36, dur: 0.30, notes: [base - 7, base, base + 5, base + 8] },
+        { offset: 0.68, dur: 0.34, notes: [base - 5, base - 2, base + 2, base + 7] },
+        { offset: 1.04, dur: 0.54, notes: [base - 12, base, base + 3, base + 7] },
+      ]
+      : [
+        { offset: 0.04, dur: 0.30, notes: [base - 12, base, base + 4, base + 7] },
+        { offset: 0.36, dur: 0.30, notes: [base - 7, base, base + 5, base + 9] },
+        { offset: 0.68, dur: 0.34, notes: [base - 5, base - 1, base + 2, base + 7] },
+        { offset: 1.04, dur: 0.54, notes: [base - 12, base, base + 4, base + 7] },
+      ];
+
+    const startBase = ctx.currentTime;
+    for (const chord of chords) {
+      chord.notes.forEach((midi, idx) => {
+        const isRoot = idx === 0;
+        const noteVoice = isRoot && isBass ? 'bass' : 'piano';
+        const vel = isRoot ? 0.34 : 0.22;
+        this.scheduleVoice(midi, startBase + chord.offset, chord.dur, vel, noteVoice);
+      });
+    }
+
+    const totalMs = 1660;
+    const endTimer = setTimeout(() => {
+      if (this.playbackGeneration !== gen) return;
+      this.isPlaying = false;
+      if (onComplete) onComplete();
+    }, totalMs);
+    this.activeTimers.push(endTimer);
+    return totalMs;
+  }
+
+  /**
    * Play a functional resolution from a scale degree step-by-step back to 1.
    */
   playResolution(tonicMidi, degree, octave = 0, mode = 'major', onStep = null, voice = 'piano') {
@@ -460,47 +508,47 @@ export class AudioEngine {
 
     const now = ctx.currentTime;
 
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.value = 410;
-    filter.Q.value = 0.7;
+    // Pure-octave sine drone: zero 3rd harmonic (5), so 1 melts seamlessly
+    // into the drone while 5 pops out cleanly as an open power-fifth.
+    const breathGain = ctx.createGain();
+    breathGain.gain.value = 1.0;
 
-    // Gentle breathing modulation on the drone filter
+    // Gentle breathing modulation on drone warmth (amplitude shimmer, no odd overtones)
     const lfo = ctx.createOscillator();
     lfo.type = 'sine';
-    lfo.frequency.value = 0.16;
+    lfo.frequency.value = 0.18;
     const lfoGain = ctx.createGain();
-    lfoGain.gain.value = 65;
+    lfoGain.gain.value = 0.08;
     lfo.connect(lfoGain);
-    lfoGain.connect(filter.frequency);
+    lfoGain.connect(breathGain.gain);
 
     const oscMainA = ctx.createOscillator();
-    oscMainA.type = 'sawtooth';
+    oscMainA.type = 'sine';
     oscMainA.frequency.value = rootFreq;
-    oscMainA.detune.value = -3;
+    oscMainA.detune.value = -2.2;
 
     const oscMainB = ctx.createOscillator();
-    oscMainB.type = 'triangle';
+    oscMainB.type = 'sine';
     oscMainB.frequency.value = rootFreq;
-    oscMainB.detune.value = 3;
+    oscMainB.detune.value = 2.2;
 
     const oscSub = ctx.createOscillator();
     oscSub.type = 'sine';
     oscSub.frequency.value = subFreq;
 
-    // Mellow melody-register fundamental (1) so iPhone speakers project the tonic clearly
+    // Pure octave fundamental (1) in upper octave for effortless unison lock
     const oscMid = ctx.createOscillator();
     oscMid.type = 'sine';
     oscMid.frequency.value = midFreq;
 
     const gA = ctx.createGain();
-    gA.gain.value = 0.28;
+    gA.gain.value = 0.36;
     const gB = ctx.createGain();
-    gB.gain.value = 0.38;
+    gB.gain.value = 0.36;
     const gSub = ctx.createGain();
-    gSub.gain.value = 0.18;
+    gSub.gain.value = 0.22;
     const gMid = ctx.createGain();
-    gMid.gain.value = 0.2;
+    gMid.gain.value = 0.20;
 
     const droneMaster = ctx.createGain();
     droneMaster.gain.setValueAtTime(0.0001, now);
@@ -511,12 +559,12 @@ export class AudioEngine {
     oscSub.connect(gSub);
     oscMid.connect(gMid);
 
-    gA.connect(filter);
-    gB.connect(filter);
-    gSub.connect(filter);
-    gMid.connect(filter);
+    gA.connect(breathGain);
+    gB.connect(breathGain);
+    gSub.connect(breathGain);
+    gMid.connect(breathGain);
 
-    filter.connect(droneMaster);
+    breathGain.connect(droneMaster);
     droneMaster.connect(this.masterGain);
 
     oscMainA.start(now);

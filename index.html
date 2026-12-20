@@ -65,7 +65,7 @@
           </div>
           <div class="kpi-tile">
             <span class="kpi-label">Mastered</span>
-            <span class="kpi-value" id="kpi-mastered-val">0 / 9</span>
+            <span class="kpi-value" id="kpi-mastered-val">0 / 10</span>
             <span class="kpi-sub" id="kpi-mastered-sub">Active: L1</span>
           </div>
         </div>
@@ -140,8 +140,12 @@
           <span>Hear 1</span>
         </button>
 
+        <button type="button" class="ctrl-pill" id="cadence-btn" aria-label="Play I-IV-V-I cadence">
+          <span>I–V–I</span>
+        </button>
+
         <button type="button" class="ctrl-pill" id="loop-btn" aria-pressed="false" aria-label="Toggle loop">
-          <span>↻ Loop</span>
+          <span>↻<span class="loop-text"> Loop</span></span>
         </button>
 
         <button type="button" class="ctrl-pill" id="speed-btn" aria-label="Cycle playback speed">
@@ -166,6 +170,14 @@
 
       <!-- Visual Pitch / Contour Stage (Upper-Middle Eye Zone) -->
       <div class="stage-visual">
+        <!-- Level 3 Single-Note Flash Stage -->
+        <div class="flash-stage hidden" id="flash-stage">
+          <button type="button" class="flash-orb" id="flash-orb" aria-label="Replay note">
+            <span class="flash-orb-symbol" id="flash-orb-symbol">?</span>
+            <span class="flash-orb-sub" id="flash-orb-sub">Tap Play · Blend or Open</span>
+          </button>
+        </div>
+
         <div class="contour-frame" id="contour-frame">
           <svg class="contour-svg" id="contour-svg" viewBox="0 0 640 160" preserveAspectRatio="none" aria-label="Melodic contour and phrasing"></svg>
         </div>
@@ -186,7 +198,21 @@
           <span class="inline-feedback hidden" id="root-try-feedback" role="status"></span>
         </div>
 
-        <!-- Levels 3-8: Tactile Scale-Degree Pad (4+3 on mobile, 7-across on desktop) -->
+        <!-- Level 3: Instant 2-choice Flash Pad (1 vs 5) -->
+        <div class="flash-pad hidden" id="flash-pad" role="group" aria-label="Choose 1 or 5">
+          <button type="button" class="flash-btn is-tonic" data-flash-degree="1" aria-label="1 Home blends into drone">
+            <span class="flash-btn-symbol">1</span>
+            <span class="flash-btn-title">Home</span>
+            <span class="flash-btn-hint">Blends into drone</span>
+          </button>
+          <button type="button" class="flash-btn" data-flash-degree="5" aria-label="5 Open power fifth">
+            <span class="flash-btn-symbol">5</span>
+            <span class="flash-btn-title">Open</span>
+            <span class="flash-btn-hint">Power fifth</span>
+          </button>
+        </div>
+
+        <!-- Levels 4-10: Tactile Scale-Degree Pad (4+3 on mobile, 7-across on desktop) -->
         <div class="degree-pad hidden" id="degree-pad" role="group" aria-label="Scale degrees"></div>
       </section>
 

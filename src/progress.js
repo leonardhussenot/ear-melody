@@ -37,7 +37,7 @@ export function createEmptyProgress() {
     };
   }
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     currentLevelId: 1,
     streak: 0,
     bestStreak: 0,
@@ -67,40 +67,64 @@ export function loadProgress(storage = typeof localStorage !== 'undefined' ? loc
     if (!raw) return base;
     const parsed = JSON.parse(raw);
 
-    // Safe v1 -> v2 migration: insert new Level 3 (1 · 5) and shift old L3..L8 -> L4..L9
-    const isV1 = !parsed.schemaVersion || parsed.schemaVersion < 2;
+    const version = parsed.schemaVersion || 1;
     let levels = { ...base.levels };
     let currentLevelId = parsed.currentLevelId ?? 1;
     let history = Array.isArray(parsed.history) ? parsed.history.slice(-MAX_HISTORY) : [];
 
-    if (isV1 && parsed.levels) {
-      if (parsed.levels[1]) levels[1] = parsed.levels[1];
-      if (parsed.levels[2]) levels[2] = parsed.levels[2];
-      levels[3] = { attempts: 0, perfect: 0, recentScores: [] };
+    const emptyLevel = () => ({ attempts: 0, perfect: 0, recentScores: [] });
+
+    // Start from saved levels
+    if (parsed.levels) {
+      levels = { ...base.levels, ...parsed.levels };
+    }
+
+    // Step 1: v1 -> v2 (inserted 1·5 phrases at L3, shifting old L3..L8 -> L4..L9)
+    if (version < 2 && parsed.levels) {
+      const nextLevels = {};
+      for (const lvl of LEVELS) nextLevels[lvl.id] = emptyLevel();
+      if (levels[1]) nextLevels[1] = levels[1];
+      if (levels[2]) nextLevels[2] = levels[2];
       for (let k = 3; k <= 8; k++) {
-        if (parsed.levels[k]) {
-          levels[k + 1] = parsed.levels[k];
-        }
+        if (levels[k]) nextLevels[k + 1] = levels[k];
       }
+      const hadOldL3Perfect = (levels[3]?.perfect || 0) > 0;
       if (currentLevelId >= 3) {
-        const hadOldL3Perfect = (parsed.levels[3]?.perfect || 0) > 0;
-        if (currentLevelId === 3 && !hadOldL3Perfect) {
-          currentLevelId = 3; // Land right on the new 1 · 5 bridge level
-        } else {
-          currentLevelId = Math.min(LEVELS.length, currentLevelId + 1);
-        }
+        currentLevelId = currentLevelId === 3 && !hadOldL3Perfect
+          ? 3
+          : Math.min(LEVELS.length, currentLevelId + 1);
       }
       history = history.map((item) => (
         item && item.levelId >= 3 ? { ...item, levelId: Math.min(LEVELS.length, item.levelId + 1) } : item
       ));
-    } else if (parsed.levels) {
-      levels = { ...base.levels, ...parsed.levels };
+      levels = nextLevels;
+    }
+
+    // Step 2: v2 -> v3 (inserted Single-Note 1 vs 5 Flash Drill at L3, shifting old L3..L9 -> L4..L10)
+    if (version < 3 && parsed.levels) {
+      const nextLevels = {};
+      for (const lvl of LEVELS) nextLevels[lvl.id] = emptyLevel();
+      if (levels[1]) nextLevels[1] = levels[1];
+      if (levels[2]) nextLevels[2] = levels[2];
+      for (let k = 3; k <= 9; k++) {
+        if (levels[k]) nextLevels[k + 1] = levels[k];
+      }
+      const oldL3Mastered = (levels[3]?.perfect || 0) >= 5;
+      if (currentLevelId >= 3) {
+        currentLevelId = currentLevelId === 3 && !oldL3Mastered
+          ? 3 // Land learners working on 1·5 right onto the new Single-Note 1 vs 5 warm-up
+          : Math.min(LEVELS.length, currentLevelId + 1);
+      }
+      history = history.map((item) => (
+        item && item.levelId >= 3 ? { ...item, levelId: Math.min(LEVELS.length, item.levelId + 1) } : item
+      ));
+      levels = nextLevels;
     }
 
     return {
       ...base,
       ...parsed,
-      schemaVersion: 2,
+      schemaVersion: 3,
       currentLevelId,
       settings: {
         ...base.settings,
