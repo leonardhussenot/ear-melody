@@ -115,25 +115,48 @@ export function generateFreshMelody(levelId, options = {}) {
     : (Math.random() < 0.30 ? 'bass' : 'melody');
   const isBass = register === 'bass';
 
-  // Single-note flash drill (L3: 1 vs 5 Ear) — plays 1 note (5↓, 1, or 5)
-  // so the learner must hear unison blend vs. open power-fifth, not pitch height
+  // Single-note flash drills (L3: 1 vs 5, L7: 5·6·7·1) — plays 1 note above/below
+  // home so the learner hears functional color over the pure drone, not pitch height
   if (level.taskType === 'flash-single') {
-    const candidates = [
-      { degree: 1, octave: 0, weight: 2.0 },
-      { degree: 5, octave: 0, weight: 1.0 },
-      { degree: 5, octave: -1, weight: 1.0 },
-    ];
+    const isUpperDrill = level.slug === 'upper-scale-flash';
+    const candidates = isUpperDrill
+      ? [
+        { degree: 6, octave: 0, weight: 1.8 },
+        { degree: 6, octave: -1, weight: 1.3 },
+        { degree: 7, octave: 0, weight: 1.5 },
+        { degree: 7, octave: -1, weight: 1.5 },
+        { degree: 5, octave: 0, weight: 1.1 },
+        { degree: 5, octave: -1, weight: 0.8 },
+        { degree: 1, octave: 0, weight: 1.4 },
+      ]
+      : [
+        { degree: 1, octave: 0, weight: 2.0 },
+        { degree: 5, octave: 0, weight: 1.0 },
+        { degree: 5, octave: -1, weight: 1.0 },
+      ];
     const lastKey = options?.lastFlashKey || null;
     const filtered = lastKey
       ? candidates.filter((c) => `${c.degree}:${c.octave}` !== lastKey)
       : candidates;
     const pick = weightedPick(filtered.length > 0 ? filtered : candidates, (c) => c.weight);
     const note = { degree: pick.degree, octave: pick.octave, beats: 2 };
-    const insight = pick.degree === 1
-      ? 'Home (1) — melts seamlessly into the tonic drone with zero extra color.'
-      : pick.octave < 0
+
+    let insight;
+    if (pick.degree === 1) {
+      insight = 'Home (1) — melts seamlessly into the tonic drone with zero extra color.';
+    } else if (pick.degree === 5) {
+      insight = pick.octave < 0
         ? 'Low Open (5↓) — sits below home and pulls upward a fourth (5↓ → 6↓ → 7↓ → 1).'
         : 'Open (5) — forms a hollow power fifth above the drone and walks down 5 → 4 → 3 → 2 → 1.';
+    } else if (pick.degree === 6) {
+      insight = pick.octave < 0
+        ? 'Low Wistful (6↓) — the bittersweet relative minor drop below home (6↓ → 7↓ → 1, like Stand By Me).'
+        : 'Wistful (6) — floats softly a whole step above 5 (sighing 6 → 5, or climbing 6 → 7 → 1).';
+    } else {
+      insight = pick.octave < 0
+        ? 'Low Leading (7↓) — sits a tight half step directly underneath Home (7↓ → 1).'
+        : 'Leading (7) — pulls urgently a half step upward into high Home (7 → 1↑).';
+    }
 
     return {
       id: `flash-${levelId}-${Date.now()}-${Math.floor(Math.random() * 10000)}`,

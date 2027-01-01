@@ -37,7 +37,7 @@ export function createEmptyProgress() {
     };
   }
   return {
-    schemaVersion: 3,
+    schemaVersion: 4,
     currentLevelId: 1,
     streak: 0,
     bestStreak: 0,
@@ -129,10 +129,36 @@ export function loadProgress(storage = typeof localStorage !== 'undefined' ? loc
       levels = nextLevels;
     }
 
+    // Step 3: v3 -> v4 (inserted Single-Note 5·6·7·1 Flash Drill at L7, shifting old L7..L10 -> L8..L11)
+    if (version < 4 && parsed.levels) {
+      const nextLevels = {};
+      for (const lvl of LEVELS) nextLevels[lvl.id] = emptyLevel();
+      for (let k = 1; k <= 6; k++) {
+        if (levels[k]) nextLevels[k] = levels[k];
+      }
+      for (let k = 7; k <= 10; k++) {
+        if (levels[k]) nextLevels[k + 1] = levels[k];
+      }
+      const oldL7Entry = levels[7];
+      const oldL7Avg = oldL7Entry?.recentScores?.length
+        ? oldL7Entry.recentScores.reduce((a, b) => a + b, 0) / oldL7Entry.recentScores.length
+        : 0;
+      const oldL7Mastered = (oldL7Entry?.perfect || 0) >= 7 && oldL7Avg >= 0.85;
+      if (currentLevelId >= 7) {
+        currentLevelId = currentLevelId === 7 && !oldL7Mastered
+          ? 7 // Land learners working on Major 1-7 onto the new 5·6·7·1 flash warm-up
+          : Math.min(LEVELS.length, currentLevelId + 1);
+      }
+      history = history.map((item) => (
+        item && item.levelId >= 7 ? { ...item, levelId: Math.min(LEVELS.length, item.levelId + 1) } : item
+      ));
+      levels = nextLevels;
+    }
+
     return {
       ...base,
       ...parsed,
-      schemaVersion: 3,
+      schemaVersion: 4,
       currentLevelId,
       settings: {
         ...base.settings,
@@ -295,7 +321,7 @@ export function buildProgressExport(progress) {
   const overview = getProgressOverview(progress);
   return {
     exportedAt: new Date().toISOString(),
-    schemaVersion: progress.schemaVersion || 3,
+    schemaVersion: progress.schemaVersion || 4,
     summary: {
       totalCompleted: overview.totalCompleted,
       overallAccuracyPct: overview.overallAccuracy,

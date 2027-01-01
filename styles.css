@@ -990,6 +990,19 @@ button:focus-visible,
   gap: 10px;
 }
 
+.flash-pad[data-count="4"] {
+  gap: 8px;
+}
+
+.flash-pad[data-count="4"] .flash-btn {
+  min-height: 76px;
+  padding: 10px 8px;
+}
+
+.flash-pad[data-count="4"] .flash-btn-symbol {
+  font-size: 1.55rem;
+}
+
 .flash-btn {
   display: flex;
   flex-direction: column;
@@ -1877,6 +1890,11 @@ button:focus-visible,
 
   .flash-btn {
     min-height: 92px;
+  }
+
+  .flash-pad[data-count="4"] .flash-btn {
+    min-height: 72px;
+    padding: 8px 6px;
   }
 
   .contour-frame {

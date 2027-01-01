@@ -43,10 +43,18 @@ const LEVEL_TAGS = {
   4: 'Home vs Open phrases',
   5: 'Triad · 1 3 5',
   6: 'Stepwise · 1–5',
-  7: 'Full major · 1–7',
-  8: 'No drone · Check 1',
-  9: 'Minor + drone',
-  10: 'Full minor · solo',
+  7: '1 note · 5, 6, 7 vs 1',
+  8: 'Full major · 1–7',
+  9: 'No drone · Check 1',
+  10: 'Minor + drone',
+  11: 'Full minor · solo',
+};
+
+const FLASH_HINTS = {
+  1: 'Blends into drone',
+  5: 'Power fifth',
+  6: 'Sighs down to 5',
+  7: 'Pulls up to 1',
 };
 
 class TonicApp {
@@ -195,7 +203,6 @@ class TonicApp {
       noOnesBtn: document.getElementById('no-ones-btn'),
       rootTryFeedback: document.getElementById('root-try-feedback'),
       flashPad: document.getElementById('flash-pad'),
-      flashBtns: Array.from(document.querySelectorAll('[data-flash-degree]')),
       degreePad: document.getElementById('degree-pad'),
 
       // Post-Check Feedback
@@ -320,12 +327,9 @@ class TonicApp {
       }
     });
 
-    // Level 1 toggle & Level 3 single-note flash buttons
+    // Level 1 toggle & Flash Drill orb tap
     this.el.noOnesBtn.addEventListener('click', () => this.toggleNoOnes());
     this.el.flashOrb.addEventListener('click', () => this.togglePlay());
-    this.el.flashBtns.forEach((btn) => {
-      btn.addEventListener('click', () => this.handleFlashAnswer(Number(btn.dataset.flashDegree)));
-    });
 
     // Post-check comparison
     this.el.hearYoursBtn.addEventListener('click', () => this.togglePlayYours());
@@ -651,6 +655,7 @@ class TonicApp {
     this.renderHeader();
     this.renderMilestoneDots();
     this.renderTransport();
+    this.renderFlashPad();
     this.renderDegreePad();
     this.renderInputVisibility();
     this.renderFlashStage();
@@ -748,6 +753,37 @@ class TonicApp {
     this.el.checkHomeBtn.classList.toggle('hidden', !showCheckHome);
   }
 
+  renderFlashPad() {
+    if (!this.isFlashMode() || !this.melody) {
+      this.el.flashPad.innerHTML = '';
+      return;
+    }
+    const mode = this.melody.mode;
+    const labels = DEGREE_LABELS[mode];
+    const colors = DEGREE_COLORS[mode];
+    const degrees = this.level.allowedDegrees;
+
+    this.el.flashPad.dataset.count = String(degrees.length);
+    this.el.flashPad.innerHTML = '';
+
+    for (const deg of degrees) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `flash-btn${deg === 1 ? ' is-tonic' : ''}`;
+      btn.dataset.flashDegree = String(deg);
+      const title = colors[deg]?.name || '';
+      const hint = FLASH_HINTS[deg] || colors[deg]?.hint || '';
+      btn.setAttribute('aria-label', `${labels[deg]} ${title} ${hint}`);
+      btn.innerHTML = `
+        <span class="flash-btn-symbol">${labels[deg]}</span>
+        <span class="flash-btn-title">${title}</span>
+        <span class="flash-btn-hint">${hint}</span>
+      `;
+      btn.addEventListener('click', () => this.handleFlashAnswer(deg));
+      this.el.flashPad.appendChild(btn);
+    }
+  }
+
   renderDegreePad() {
     const mode = this.melody.mode;
     const labels = DEGREE_LABELS[mode];
@@ -806,19 +842,23 @@ class TonicApp {
   renderFlashStage() {
     if (!this.isFlashMode() || !this.melody) return;
     const note = this.melody.notes[0];
+    const mode = this.melody.mode;
+    const colorName = DEGREE_COLORS[mode]?.[note.degree]?.name || '';
     const orb = this.el.flashOrb;
     const sym = this.el.flashOrbSymbol;
     const sub = this.el.flashOrbSub;
+    const isUpper = this.level.slug === 'upper-scale-flash';
 
     orb.classList.remove('playing', 'cadence', 'correct', 'wrong');
 
     if (this.submitted) {
       const ok = this.flashChoice === note.degree;
+      const degText = formatDegree(note.degree, mode, note.octave, true);
       orb.classList.add(ok ? 'correct' : 'wrong');
-      sym.textContent = formatDegree(note.degree, this.melody.mode, note.octave, true);
-      sub.textContent = note.degree === 1
-        ? (ok ? 'Home · Blended' : 'Was 1 · Home')
-        : (ok ? 'Open · Power 5th' : `Was ${formatDegree(note.degree, this.melody.mode, note.octave, true)} · Open`);
+      sym.textContent = degText;
+      sub.textContent = ok
+        ? `${colorName} · Correct`
+        : `Was ${degText} · ${colorName}`;
       return;
     }
 
@@ -829,7 +869,8 @@ class TonicApp {
     } else if (this.playingIndex === 0) {
       orb.classList.add('playing');
       sym.textContent = '♪';
-      sub.textContent = this.currentRegister() === 'bass' ? 'Bass · Blend or 5th?' : 'Blend or 5th?';
+      const prompt = isUpper ? '1, 5, 6, or 7?' : 'Blend or 5th?';
+      sub.textContent = this.currentRegister() === 'bass' ? `Bass · ${prompt}` : prompt;
     } else {
       sym.textContent = '?';
       sub.textContent = this.needsCadence
@@ -2117,7 +2158,7 @@ class TonicApp {
       testedDegrees: [note.degree],
       missedDegrees: isCorrect ? [] : [note.degree],
       confusionPairs: isCorrect ? [] : [{ expected: note.degree, entered: deg }],
-      title: `1 vs 5 (${formatDegree(note.degree, this.melody.mode, note.octave, true)})`,
+      title: `${this.level.shortName} (${formatDegree(note.degree, this.melody.mode, note.octave, true)})`,
     });
     saveProgress(this.progress);
 
@@ -2154,7 +2195,7 @@ class TonicApp {
 
     // Instant pedagogical audio resolution on any miss
     if (!isCorrect) {
-      if (note.degree === 5) {
+      if (note.degree !== 1) {
         this.playNoteResolution(0);
       } else {
         this.audio.playTonicAnchor(this.tonicMidi, this.currentVoice());
@@ -2503,7 +2544,7 @@ class TonicApp {
 
     const task = this.level.taskType;
     if (task === 'flash-single') {
-      if (e.key === '1' || e.key === '5') {
+      if (/^[1-7]$/.test(e.key) && this.level.allowedDegrees.includes(Number(e.key))) {
         e.preventDefault();
         this.handleFlashAnswer(Number(e.key));
       }
