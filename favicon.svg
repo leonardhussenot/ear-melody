@@ -1,8 +1,30 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#1a1917" />
-  <circle cx="32" cy="32" r="21" fill="none" stroke="#e09646" stroke-opacity="0.22" stroke-width="2" />
-  <path d="M 18 32 A 14 14 0 0 1 32 18" fill="none" stroke="#e09646" stroke-opacity="0.65" stroke-width="2.5" stroke-linecap="round" />
-  <path d="M 46 32 A 14 14 0 0 1 32 46" fill="none" stroke="#f2eee8" stroke-opacity="0.45" stroke-width="2.2" stroke-linecap="round" />
-  <circle cx="32" cy="32" r="10.5" fill="#e09646" fill-opacity="0.16" />
-  <circle cx="32" cy="32" r="6.8" fill="#e09646" />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#f8f6f2"/>
+
+  <!-- Delicate warm-stone pitch reference lines (matching BassCircle hairline weight) -->
+  <line x1="80" y1="134" x2="432" y2="134" stroke="#ded7cd" stroke-width="3.5" stroke-linecap="round"/>
+  <line x1="80" y1="256" x2="432" y2="256" stroke="#ccc2b5" stroke-width="3.8" stroke-dasharray="9 11" stroke-linecap="round"/>
+  <line x1="80" y1="378" x2="432" y2="378" stroke="#ded7cd" stroke-width="3.5" stroke-linecap="round"/>
+
+  <!-- Subtle concentric resonance rings around the resolved Home (1) anchor -->
+  <circle cx="392" cy="256" r="39" fill="none" stroke="#ccc2b5" stroke-width="3.5"/>
+  <circle cx="392" cy="256" r="57" fill="none" stroke="#ded7cd" stroke-width="3"/>
+
+  <!-- Small stone guide dots (echoing BassCircle's perimeter dots) -->
+  <circle cx="108" cy="134" r="5.5" fill="#f8f6f2" stroke="#ccc2b5" stroke-width="3.2"/>
+  <circle cx="108" cy="256" r="5.5" fill="#f8f6f2" stroke="#ccc2b5" stroke-width="3.2"/>
+  <circle cx="250" cy="378" r="5.5" fill="#f8f6f2" stroke="#ccc2b5" stroke-width="3.2"/>
+  <circle cx="392" cy="134" r="5.5" fill="#f8f6f2" stroke="#ccc2b5" stroke-width="3.2"/>
+  <circle cx="392" cy="378" r="5.5" fill="#f8f6f2" stroke="#ccc2b5" stroke-width="3.2"/>
+
+  <!-- Crisp charcoal-ink melodic contour line -->
+  <polyline points="108,344 179,256 250,134 321,316 392,256" fill="none" stroke="#201e1b" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Melodic nodes (cream-filled dark-ink rings) -->
+  <circle cx="108" cy="344" r="16.0" fill="#f8f6f2" stroke="#201e1b" stroke-width="6.6"/>
+  <circle cx="179" cy="256" r="17.0" fill="#f8f6f2" stroke="#201e1b" stroke-width="6.6"/>
+  <circle cx="250" cy="134" r="18.5" fill="#f8f6f2" stroke="#201e1b" stroke-width="6.6"/>
+  <circle cx="321" cy="316" r="16.0" fill="#f8f6f2" stroke="#201e1b" stroke-width="6.6"/>
+  <circle cx="392" cy="256" r="21.0" fill="#f2e5d4" stroke="#201e1b" stroke-width="7.2"/>
+  <circle cx="392" cy="256" r="8" fill="#c47b35"/>
 </svg>
