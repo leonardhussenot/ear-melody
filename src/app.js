@@ -1590,20 +1590,22 @@ class TonicApp {
           `;
         }
 
-        const label = entered ? formatDegree(entered, mode) : String(i + 1);
-        const fontSize = entered ? (count >= 8 ? 13 : 15) : 11;
-        const fontWeight = entered ? 750 : 500;
+        const label = entered ? formatDegree(entered, mode) : '';
+        const fontSize = count >= 8 ? 13 : 15;
         const beatW = Math.max(8, (bw - 8) * (0.35 + ((notes[i].beats || 1) / maxBeats) * 0.65));
         const beatFill = isPlaying ? '#ffffff' : (isPinnedHome || isCursor ? 'var(--accent-fill)' : 'var(--border-strong)');
+        const textMarkup = label
+          ? `<text x="${p.x.toFixed(1)}" y="${(p.y + 4.5).toFixed(1)}"
+                  text-anchor="middle" fill="${textFill}"
+                  font-family="var(--font-mono)" font-size="${fontSize}" font-weight="750">${label}</text>`
+          : '';
 
         markup += `
           <g class="contour-dot" data-note-idx="${i}">
             <rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}"
                   width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="9.5"
                   fill="${fill}" stroke="${stroke}" stroke-width="${strokeW}" />
-            <text x="${p.x.toFixed(1)}" y="${(p.y + (entered ? 4.5 : 3.5)).toFixed(1)}"
-                  text-anchor="middle" fill="${textFill}"
-                  font-family="var(--font-mono)" font-size="${fontSize}" font-weight="${fontWeight}">${label}</text>
+            ${textMarkup}
             <rect x="${(p.x - beatW / 2).toFixed(1)}" y="${(by + bh - 4.5).toFixed(1)}"
                   width="${beatW.toFixed(1)}" height="2.2" rx="1.1"
                   fill="${beatFill}" opacity="${isPlaying ? 0.9 : 0.65}" />
