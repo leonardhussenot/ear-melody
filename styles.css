@@ -509,9 +509,35 @@ button:focus-visible,
 
 .progress-details-footer {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
   border-top: 1px solid var(--border);
-  padding-top: 4px;
+  padding-top: 8px;
+}
+
+.export-btn {
+  min-height: 34px;
+  padding: 4px 12px;
+  font-size: 0.74rem;
+}
+
+.export-fallback {
+  margin-top: 4px;
+}
+
+.export-textarea {
+  width: 100%;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  padding: 8px;
+  resize: vertical;
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 /* 8-Level Chooser Grid */
@@ -1035,7 +1061,11 @@ button:focus-visible,
 }
 
 .contour-frame.is-unified-mode {
-  height: 156px;
+  height: 214px;
+}
+
+.contour-frame.is-unified-mode.is-submitted {
+  height: 124px;
 }
 
 .contour-frame.is-dragging {
@@ -1202,6 +1232,108 @@ button:focus-visible,
 .note-slot.playing .slot-beat-bar {
   background: var(--accent-fill);
   opacity: 1;
+}
+
+/* Stacked Post-Check Comparison Rows (Actual above Yours) */
+.compare-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.compare-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px 7px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  transition: opacity 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.compare-row.is-active-pass {
+  border-color: var(--accent-border);
+  background: var(--surface);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.compare-row.is-dimmed {
+  opacity: 0.48;
+}
+
+.compare-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.compare-row-label {
+  font-size: 0.64rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+
+.compare-row.is-active-pass .compare-row-label {
+  color: var(--accent);
+}
+
+.compare-row-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--slot-count, 6), minmax(0, 1fr));
+  gap: 4px;
+}
+
+.compare-pill {
+  position: relative;
+  border: 1.5px solid var(--border);
+  background: var(--surface-muted);
+  border-radius: 9px;
+  min-height: 40px;
+  padding: 4px 2px 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--text);
+  min-width: 0;
+  transition: transform 0.1s ease, border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.compare-pill.correct {
+  border-color: var(--sage-border);
+  background: var(--sage-soft);
+  color: var(--sage);
+}
+
+.compare-pill.wrong {
+  border-color: var(--terra-border);
+  background: var(--terra-soft);
+  color: var(--terra);
+}
+
+.compare-pill.actual-missed {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.compare-pill.playing {
+  border-color: var(--accent);
+  background: var(--accent-fill);
+  color: #ffffff;
+  transform: translateY(-2px);
+}
+
+.compare-pill.playing .slot-beat-bar {
+  background: #ffffff;
+  opacity: 0.9;
 }
 
 /* Toast Strip */
@@ -1431,6 +1563,12 @@ button:focus-visible,
   gap: 6px;
 }
 
+.dock-edit-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
 .dock-btn-subtle {
   min-height: 50px;
   min-width: 48px;
@@ -1458,6 +1596,33 @@ button:focus-visible,
   align-items: center;
   gap: 8px;
   margin-left: auto;
+}
+
+.dock-btn-yours {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 52px;
+  min-width: 86px;
+  padding: 0 13px;
+  border-radius: var(--radius-md);
+  border: 1.5px solid var(--border-strong);
+  background: var(--surface-muted);
+  color: var(--text);
+  font-size: 0.86rem;
+  font-weight: 650;
+  transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease, transform 0.06s ease;
+}
+
+.dock-btn-yours:active {
+  transform: scale(0.96);
+}
+
+.dock-btn-yours.active {
+  background: var(--terra);
+  border-color: var(--terra);
+  color: #ffffff;
 }
 
 .dock-btn-play {
@@ -1728,7 +1893,25 @@ button:focus-visible,
   }
 
   .contour-frame.is-unified-mode {
-    height: 144px;
+    height: 196px;
+  }
+
+  .contour-frame.is-unified-mode.is-submitted {
+    height: 112px;
+  }
+
+  .compare-row {
+    padding: 5px 6px 6px;
+  }
+
+  .compare-row-grid {
+    gap: 3px;
+  }
+
+  .compare-pill {
+    min-height: 36px;
+    font-size: 0.92rem;
+    border-radius: 8px;
   }
 
   .slots-container {
@@ -1804,20 +1987,28 @@ button:focus-visible,
 
   .dock-btn-play {
     min-height: 54px;
-    min-width: 94px;
-    padding: 0 15px;
+    min-width: 88px;
+    padding: 0 13px;
+  }
+
+  .dock-btn-yours {
+    min-height: 54px;
+    min-width: 82px;
+    padding: 0 11px;
+    font-size: 0.82rem;
   }
 
   .dock-btn-primary {
     min-height: 54px;
-    min-width: 100px;
-    padding: 0 16px;
+    min-width: 88px;
+    padding: 0 14px;
   }
 
   .dock-btn-subtle {
-    min-height: 50px;
-    min-width: 46px;
-    padding: 0 10px;
+    min-height: 48px;
+    min-width: 42px;
+    padding: 0 9px;
+    font-size: 0.78rem;
   }
 
   .degree-profile-grid {

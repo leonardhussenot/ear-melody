@@ -92,7 +92,11 @@
           </div>
 
           <div class="progress-details-footer">
+            <button type="button" class="btn-subtle export-btn" id="progress-export-btn">Copy Stats</button>
             <button type="button" class="link-btn danger-link" id="progress-reset-btn">Reset progress</button>
+          </div>
+          <div class="export-fallback hidden" id="progress-export-fallback">
+            <textarea class="export-textarea" id="progress-export-text" readonly rows="4" aria-label="Progress JSON export"></textarea>
           </div>
         </div>
       </section>
@@ -184,6 +188,9 @@
 
         <div class="slots-container" id="slots-container" role="group" aria-label="Melody notes"></div>
 
+        <!-- Stacked Post-Check Comparison (L4-L10: Actual line directly above Your line) -->
+        <div class="compare-rows hidden" id="compare-rows" aria-label="Actual versus your answer comparison"></div>
+
         <div class="resolution-strip hidden" id="resolution-strip" aria-live="polite"></div>
       </div>
 
@@ -224,9 +231,6 @@
             <span class="feedback-detail" id="feedback-detail"></span>
           </div>
           <div class="feedback-compare">
-            <button type="button" class="btn-subtle hidden" id="hear-yours-btn">
-              ▶ Yours
-            </button>
             <button type="button" class="btn-subtle hidden" id="resolve-missed-btn">
               Resolve → 1
             </button>
@@ -241,27 +245,32 @@
         </div>
       </section>
 
-      <!-- Persistent Right-Thumb Bottom Action Dock -->
+      <!-- Persistent Bottom Action Dock: Check/Next on Far Left, Play/Yours on Far Right -->
       <div class="thumb-dock" id="thumb-dock">
-        <div class="dock-left" id="dock-left-answering">
-          <button type="button" class="dock-btn-subtle" id="undo-btn" aria-label="Undo">
-            <span>⌫</span>
-          </button>
-          <button type="button" class="dock-btn-subtle" id="clear-btn" aria-label="Clear">
-            <span>Clear</span>
-          </button>
-        </div>
-
-        <div class="dock-right">
-          <button type="button" class="dock-btn-play" id="play-btn" aria-label="Play melody">
-            <span class="play-icon" id="play-icon">▶</span>
-            <span id="play-label">Play</span>
-          </button>
+        <div class="dock-left">
           <button type="button" class="dock-btn-primary" id="check-btn">
             <span id="check-label">Check</span>
           </button>
           <button type="button" class="dock-btn-primary hidden" id="next-btn">
             <span>Next →</span>
+          </button>
+          <div class="dock-edit-group" id="dock-left-answering">
+            <button type="button" class="dock-btn-subtle" id="undo-btn" aria-label="Undo">
+              <span>⌫</span>
+            </button>
+            <button type="button" class="dock-btn-subtle" id="clear-btn" aria-label="Clear">
+              <span>Clear</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="dock-right">
+          <button type="button" class="dock-btn-yours hidden" id="hear-yours-btn" aria-label="Play your answer">
+            <span>▶ Yours</span>
+          </button>
+          <button type="button" class="dock-btn-play" id="play-btn" aria-label="Play melody">
+            <span class="play-icon" id="play-icon">▶</span>
+            <span id="play-label">Play</span>
           </button>
         </div>
       </div>

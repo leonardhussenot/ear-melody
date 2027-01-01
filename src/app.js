@@ -2,6 +2,7 @@ import { AudioEngine } from './audio.js';
 import { pickMelodyForLevel } from './generator.js';
 import { LEVELS, getLevelById } from './levels.js';
 import {
+  buildProgressExport,
   createEmptyProgress,
   getLevelMastery,
   getProgressOverview,
@@ -149,6 +150,9 @@ class TonicApp {
       progressSparkline: document.getElementById('progress-sparkline'),
       progressModeBtns: Array.from(document.querySelectorAll('[data-progress-mode]')),
       progressDegreeGrid: document.getElementById('progress-degree-grid'),
+      progressExportBtn: document.getElementById('progress-export-btn'),
+      progressExportFallback: document.getElementById('progress-export-fallback'),
+      progressExportText: document.getElementById('progress-export-text'),
       progressResetBtn: document.getElementById('progress-reset-btn'),
       menuLevelGrid: document.getElementById('menu-level-grid'),
 
@@ -181,6 +185,7 @@ class TonicApp {
       contourFrame: document.getElementById('contour-frame'),
       contourSvg: document.getElementById('contour-svg'),
       slotsContainer: document.getElementById('slots-container'),
+      compareRows: document.getElementById('compare-rows'),
       resolutionStrip: document.getElementById('resolution-strip'),
 
       // Input Zone
@@ -272,6 +277,7 @@ class TonicApp {
       });
     });
 
+    this.el.progressExportBtn.addEventListener('click', () => this.handleExportProgress());
     this.el.progressResetBtn.addEventListener('click', () => this.handleTwoStepReset());
 
     // Practice Navigation & Controls
@@ -501,6 +507,29 @@ class TonicApp {
     }
   }
 
+  async handleExportProgress() {
+    const json = JSON.stringify(buildProgressExport(this.progress), null, 2);
+    const btn = this.el.progressExportBtn;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(json);
+        btn.textContent = 'Copied ✓';
+        this.el.progressExportFallback.classList.add('hidden');
+        setTimeout(() => {
+          btn.textContent = 'Copy Stats';
+        }, 2200);
+        return;
+      }
+    } catch {
+      // Fall through to selectable textarea fallback
+    }
+    this.el.progressExportText.value = json;
+    this.el.progressExportFallback.classList.remove('hidden');
+    this.el.progressExportText.focus();
+    this.el.progressExportText.select();
+    btn.textContent = 'Select & Copy';
+  }
+
   handleTwoStepReset() {
     if (!this.resetArmed) {
       this.resetArmed = true;
@@ -610,6 +639,10 @@ class TonicApp {
     const isFlash = this.isFlashMode();
     this.el.rootTryFeedback.classList.add('hidden');
     this.el.feedbackPanel.classList.add('hidden');
+    this.el.compareRows.classList.add('hidden');
+    this.el.compareRows.innerHTML = '';
+    this.el.hearYoursBtn.classList.add('hidden');
+    this.el.contourFrame.classList.remove('is-submitted');
     this.el.inputZone.classList.remove('hidden');
     this.el.dockLeftAnswering.classList.toggle('hidden', isFlash);
     this.el.checkBtn.classList.toggle('hidden', isFlash);
@@ -622,7 +655,9 @@ class TonicApp {
     this.renderInputVisibility();
     this.renderFlashStage();
     if (!isFlash) {
-      this.renderSlots();
+      if (!this.isUnifiedMode()) {
+        this.renderSlots();
+      }
       this.renderContourSvg();
     }
     this.updateActionButtons();
@@ -745,7 +780,9 @@ class TonicApp {
 
     this.el.flashStage.classList.toggle('hidden', !isFlash);
     this.el.contourFrame.classList.toggle('hidden', isFlash);
-    this.el.slotsContainer.classList.toggle('hidden', isFlash);
+    // Starting Level 4 (unified mode), movable SVG badges replace the separate answer squares
+    this.el.slotsContainer.classList.toggle('hidden', isFlash || isUnified);
+    this.el.compareRows.classList.toggle('hidden', !(isUnified && this.submitted));
     this.el.loopBtn.classList.toggle('hidden', isFlash);
     this.el.speedBtn.classList.toggle('hidden', isFlash);
 
@@ -757,6 +794,7 @@ class TonicApp {
     this.el.contourFrame.classList.toggle('is-aligned', this.isAlignedMode());
     this.el.contourFrame.classList.toggle('is-contour-mode', isContour);
     this.el.contourFrame.classList.toggle('is-unified-mode', isUnified);
+    this.el.contourFrame.classList.toggle('is-submitted', isUnified && this.submitted);
     this.el.contourSvg.classList.toggle('draggable', this.isAlignedMode() && !this.submitted);
 
     if (isFindRoot) {
@@ -811,10 +849,12 @@ class TonicApp {
       ? Math.round(rect.height)
       : this.level.taskType === 'contour'
         ? (window.innerWidth <= 640 ? 184 : 196)
-        : (window.innerWidth <= 640 ? 144 : 156);
+        : this.submitted
+          ? (window.innerWidth <= 640 ? 112 : 124)
+          : (window.innerWidth <= 640 ? 196 : 214);
     const gap = window.innerWidth <= 640 ? 3 : 5;
     const colW = (W - gap * (count - 1)) / count;
-    const padY = 20;
+    const padY = this.isUnifiedMode() && !this.submitted ? 26 : 18;
 
     const xFor = (i) => i * (colW + gap) + colW / 2;
     const yForNorm = (normY) => H - padY - normY * (H - padY * 2);
@@ -1039,7 +1079,114 @@ class TonicApp {
   // Slot Pills & Aligned SVG Rendering
   // =========================================================================
 
+  renderCompareRows() {
+    if (!this.isUnifiedMode() || !this.submitted || !this.melody) {
+      this.el.compareRows.classList.add('hidden');
+      this.el.compareRows.innerHTML = '';
+      return;
+    }
+
+    const notes = this.melody.notes;
+    const mode = this.melody.mode;
+    const maxBeats = Math.max(...notes.map((x) => x.beats || 1));
+    const attemptNotes = buildUserAttemptNotes(notes, this.degreeEntries, mode);
+    const hasErrors = Boolean(this.lastResult && this.lastResult.missedIndices.length > 0);
+
+    const playingActual = this.playingPass === 'actual' && this.playingIndex >= 0;
+    const playingYours = this.playingPass === 'yours' && this.playingIndex >= 0;
+
+    this.el.compareRows.classList.remove('hidden');
+    this.el.compareRows.innerHTML = '';
+
+    const buildRow = ({ label, passKey, items, onPillClick }) => {
+      const row = document.createElement('div');
+      const isActivePass = (passKey === 'actual' && playingActual) || (passKey === 'yours' && playingYours);
+      const isDimmed = (passKey === 'actual' && playingYours) || (passKey === 'yours' && playingActual);
+      row.className = `compare-row${isActivePass ? ' is-active-pass' : ''}${isDimmed ? ' is-dimmed' : ''}`;
+      row.dataset.compareRow = passKey;
+
+      const head = document.createElement('div');
+      head.className = 'compare-row-head';
+      head.innerHTML = `<span class="compare-row-label">${label}</span>`;
+      row.appendChild(head);
+
+      const grid = document.createElement('div');
+      grid.className = 'compare-row-grid';
+      grid.style.setProperty('--slot-count', String(notes.length));
+
+      items.forEach((item, idx) => {
+        const pill = document.createElement('button');
+        pill.type = 'button';
+        pill.className = `compare-pill ${item.toneClass}`;
+        if (isActivePass && idx === this.playingIndex) {
+          pill.classList.add('playing');
+        }
+        pill.setAttribute('aria-label', item.aria);
+        const beatWidthPct = Math.round(28 + ((notes[idx].beats || 1) / maxBeats) * 52);
+        pill.innerHTML = `
+          <span>${item.text}</span>
+          <span class="slot-beat-bar" style="width:${beatWidthPct}%"></span>
+        `;
+        pill.addEventListener('click', () => onPillClick(idx));
+        grid.appendChild(pill);
+      });
+
+      row.appendChild(grid);
+      return row;
+    };
+
+    const actualItems = notes.map((note, idx) => {
+      const ok = this.degreeEntries[idx] === note.degree;
+      const text = formatDegree(note.degree, mode, note.octave, true);
+      return {
+        text,
+        toneClass: ok ? 'correct' : 'actual-missed',
+        aria: `Actual note ${idx + 1}: ${text}`,
+      };
+    });
+
+    this.el.compareRows.appendChild(
+      buildRow({
+        label: 'Actual',
+        passKey: 'actual',
+        items: actualItems,
+        onPillClick: (idx) => this.handleSlotClick(idx),
+      })
+    );
+
+    if (hasErrors) {
+      const yoursItems = attemptNotes.map((att, idx) => {
+        const text = att.missing ? '?' : formatDegree(att.degree, mode, att.octave, false);
+        return {
+          text,
+          toneClass: att.isCorrect ? 'correct' : 'wrong',
+          aria: `Your note ${idx + 1}: ${text}`,
+        };
+      });
+
+      this.el.compareRows.appendChild(
+        buildRow({
+          label: 'Yours',
+          passKey: 'yours',
+          items: yoursItems,
+          onPillClick: (idx) => {
+            const att = attemptNotes[idx];
+            const midi = degreeToMidi(this.tonicMidi, att.degree, att.octave, mode);
+            this.audio.playSingleNote(midi, 0.7, 0.74, this.currentVoice());
+          },
+        })
+      );
+    }
+  }
+
   renderSlots() {
+    if (this.isUnifiedMode()) {
+      this.el.slotsContainer.innerHTML = '';
+      if (this.submitted) {
+        this.renderCompareRows();
+      }
+      return;
+    }
     const notes = this.melody.notes;
     const mode = this.melody.mode;
     const task = this.level.taskType;
@@ -1236,60 +1383,90 @@ class TonicApp {
             stroke="var(--border)" stroke-dasharray="2 5" stroke-width="1" opacity="0.55" />
     `;
 
-    // Post-Check Reveal: Optional Faint Ghost Sketch + Solid True Pitch Curve
+    // Post-Check Reveal: Clean Pitch Curve (switches focus to Your line when ▶ Yours plays!)
     if (this.submitted) {
-      // 1. Faint ghost trace of user's hand-sculpted sketch (L2–L8 when dragged)
-      if (this.isAlignedMode() && this.sketchTouched && this.sketchY.length === count) {
+      const showingYours = this.isUnifiedMode() && this.playingPass === 'yours';
+      const attemptNotes = this.isUnifiedMode()
+        ? buildUserAttemptNotes(notes, this.degreeEntries, mode)
+        : null;
+
+      // 1. Faint ghost trace of user's hand-sculpted sketch when playing Actual
+      if (!showingYours && this.isAlignedMode() && this.sketchTouched && this.sketchY.length === count) {
         const ghostPts = this.sketchY.map((y, i) => ({ x: xFor(i), y: yForNorm(y) }));
         const ghostD = ghostPts
           .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
           .join(' ');
         markup += `
-          <path d="${ghostD}" fill="none" stroke="var(--accent-fill)" stroke-opacity="0.34"
-                stroke-dasharray="4 4" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="${ghostD}" fill="none" stroke="var(--accent-fill)" stroke-opacity="0.28"
+                stroke-dasharray="4 4" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
         `;
-        ghostPts.forEach((p) => {
-          markup += `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3.2"
-                             fill="none" stroke="var(--accent-fill)" stroke-opacity="0.4" stroke-width="1.4" />`;
-        });
       }
 
-      // 2. True melodic pitch curve + dashed golden tonic (1) line
-      const semis = notes.map((nt) => noteRelativeSemitone(nt, mode));
-      const minS = Math.min(...semis, 0);
-      const maxS = Math.max(...semis, 0);
+      // 2. Shared vertical pitch scale covering actual (+ attempt if unified)
+      const actualSemis = notes.map((nt) => noteRelativeSemitone(nt, mode));
+      const attemptSemis = attemptNotes ? attemptNotes.map((nt) => noteRelativeSemitone(nt, mode)) : [];
+      const allSemis = [...actualSemis, ...attemptSemis, 0];
+      const minS = Math.min(...allSemis);
+      const maxS = Math.max(...allSemis);
       const span = Math.max(5, maxS - minS);
-      const padY = 18;
+      const padY = 16;
       const yForSemi = (s) => H - padY - ((s - minS) / span) * (H - padY * 2);
       const tonicY = yForSemi(0);
 
-      const points = notes.map((nt, i) => ({
+      markup += `
+        <line x1="8" y1="${tonicY.toFixed(1)}" x2="${W - 8}" y2="${tonicY.toFixed(1)}"
+              stroke="var(--accent-fill)" stroke-opacity="0.42" stroke-dasharray="4 4" stroke-width="1.3" />
+      `;
+
+      const actualPts = notes.map((nt, i) => ({
         x: xFor(i),
-        y: yForSemi(semis[i]),
+        y: yForSemi(actualSemis[i]),
         degree: nt.degree,
         label: formatDegree(nt.degree, mode, nt.octave, true),
         ok: this.isSlotCorrect(i),
       }));
 
-      const pathD = points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+      const actualPathD = actualPts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
       markup += `
-        <line x1="8" y1="${tonicY.toFixed(1)}" x2="${W - 8}" y2="${tonicY.toFixed(1)}"
-              stroke="var(--accent-fill)" stroke-opacity="0.42" stroke-dasharray="4 4" stroke-width="1.3" />
-        <path d="${pathD}" fill="none" stroke="var(--text-muted)" stroke-width="2.1"
-              stroke-linecap="round" stroke-linejoin="round" opacity="0.6" />
+        <path d="${actualPathD}" fill="none" stroke="var(--text-muted)" stroke-width="${showingYours ? 1.5 : 2.1}"
+              stroke-linecap="round" stroke-linejoin="round" opacity="${showingYours ? 0.28 : 0.65}" />
       `;
 
-      points.forEach((p, i) => {
-        const isPlaying = i === this.playingIndex;
-        const fill = isPlaying ? 'var(--accent-fill)' : p.ok ? 'var(--sage)' : 'var(--terra)';
-        const r = isPlaying ? 9 : p.degree === 1 ? 7.2 : 6;
+      if (showingYours && attemptNotes) {
+        const yoursPts = attemptNotes.map((nt, i) => ({
+          x: xFor(i),
+          y: yForSemi(attemptSemis[i]),
+          label: formatDegree(nt.degree, mode, nt.octave, false),
+          ok: nt.isCorrect,
+        }));
+        const yoursPathD = yoursPts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
         markup += `
-          <circle class="contour-dot" data-note-idx="${i}" tabindex="0" role="button"
-                  aria-label="Note ${i + 1}: ${p.label}"
-                  cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${r}"
-                  fill="${fill}" stroke="var(--bg)" stroke-width="2" />
+          <path d="${yoursPathD}" fill="none" stroke="var(--terra)" stroke-width="2.2"
+                stroke-linecap="round" stroke-linejoin="round" opacity="0.82" />
         `;
-      });
+        yoursPts.forEach((p, i) => {
+          const isPlaying = i === this.playingIndex;
+          const fill = isPlaying ? 'var(--accent-fill)' : p.ok ? 'var(--sage)' : 'var(--terra)';
+          const r = isPlaying ? 9 : 6.5;
+          markup += `
+            <circle class="contour-dot" data-note-idx="${i}"
+                    cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${r}"
+                    fill="${fill}" stroke="var(--bg)" stroke-width="2" />
+          `;
+        });
+      } else {
+        actualPts.forEach((p, i) => {
+          const isPlaying = this.playingPass === 'actual' && i === this.playingIndex;
+          const fill = isPlaying ? 'var(--accent-fill)' : p.ok ? 'var(--sage)' : 'var(--terra)';
+          const r = isPlaying ? 9 : p.degree === 1 ? 7.2 : 6;
+          markup += `
+            <circle class="contour-dot" data-note-idx="${i}" tabindex="0" role="button"
+                    aria-label="Note ${i + 1}: ${p.label}"
+                    cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${r}"
+                    fill="${fill}" stroke="var(--bg)" stroke-width="2" />
+          `;
+        });
+      }
 
       svg.innerHTML = markup;
       return;
@@ -1338,25 +1515,104 @@ class TonicApp {
     }
 
     // Vertical column guide lines (very subtle) + draggable dots
+    const isUnified = this.isUnifiedMode();
+    const { colW } = this.getAlignedGeometry(count);
+    const maxBeats = Math.max(...notes.map((x) => x.beats || 1));
+
     pts.forEach((p, i) => {
       const isPlaying = i === this.playingIndex;
-      const isDraggingThis = this.dragState?.moved && this.dragState.idx === i;
-      const isCursor = this.isUnifiedMode() && i === this.cursor;
+      const isDraggingThis = Boolean(this.dragState?.moved && this.dragState.idx === i);
+      const isCursor = isUnified && i === this.cursor;
       const isVerified = this.verifiedHomeIndices.has(i);
-      const isPinnedHome = this.isUnifiedMode() && this.degreeEntries[i] === 1 && !isVerified;
+      const entered = isUnified ? this.degreeEntries[i] : null;
+      const isPinnedHome = isUnified && entered === 1 && !isVerified;
 
       // Subtle vertical drag rails before first touch (pure visual affordance, zero prose)
       if (!this.sketchTouched && (this.level.taskType === 'contour' || isCursor)) {
+        const railSpan = isUnified ? 28 : 20;
+        const tipSpan = isUnified ? 24 : 16;
         markup += `
-          <line x1="${p.x.toFixed(1)}" y1="${(p.y - 20).toFixed(1)}" x2="${p.x.toFixed(1)}" y2="${(p.y + 20).toFixed(1)}"
+          <line x1="${p.x.toFixed(1)}" y1="${(p.y - railSpan).toFixed(1)}" x2="${p.x.toFixed(1)}" y2="${(p.y + railSpan).toFixed(1)}"
                 stroke="var(--text-faint)" stroke-opacity="0.32" stroke-width="1.4" stroke-linecap="round" />
-          <path d="M ${(p.x - 3.5).toFixed(1)} ${(p.y - 16).toFixed(1)} L ${p.x.toFixed(1)} ${(p.y - 21).toFixed(1)} L ${(p.x + 3.5).toFixed(1)} ${(p.y - 16).toFixed(1)}"
-                fill="none" stroke="var(--text-faint)" stroke-opacity="0.4" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
-          <path d="M ${(p.x - 3.5).toFixed(1)} ${(p.y + 16).toFixed(1)} L ${p.x.toFixed(1)} ${(p.y + 21).toFixed(1)} L ${(p.x + 3.5).toFixed(1)} ${(p.y + 16).toFixed(1)}"
-                fill="none" stroke="var(--text-faint)" stroke-opacity="0.4" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="M ${(p.x - 3.5).toFixed(1)} ${(p.y - tipSpan).toFixed(1)} L ${p.x.toFixed(1)} ${(p.y - railSpan - 1).toFixed(1)} L ${(p.x + 3.5).toFixed(1)} ${(p.y - tipSpan).toFixed(1)}"
+                fill="none" stroke="var(--text-faint)" stroke-opacity="0.45" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="M ${(p.x - 3.5).toFixed(1)} ${(p.y + tipSpan).toFixed(1)} L ${p.x.toFixed(1)} ${(p.y + railSpan + 1).toFixed(1)} L ${(p.x + 3.5).toFixed(1)} ${(p.y + tipSpan).toFixed(1)}"
+                fill="none" stroke="var(--text-faint)" stroke-opacity="0.45" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
         `;
       }
 
+      // Unified Draggable Answer Badges (L4–L10): movable node + answer square are one and the same
+      if (isUnified) {
+        const bw = Math.min(38, Math.max(26, colW - 3));
+        const bh = count >= 8 ? 32 : 36;
+        const bx = p.x - bw / 2;
+        const by = p.y - bh / 2;
+
+        let fill = 'var(--surface-muted)';
+        let stroke = 'var(--border-strong)';
+        let textFill = 'var(--text-faint)';
+        let strokeW = 1.6;
+
+        if (isPlaying) {
+          fill = 'var(--accent-fill)';
+          stroke = 'var(--accent)';
+          textFill = '#ffffff';
+          strokeW = 2.2;
+        } else if (isDraggingThis) {
+          fill = 'var(--accent-soft)';
+          stroke = 'var(--accent)';
+          textFill = entered ? 'var(--accent)' : 'var(--text-muted)';
+          strokeW = 2.2;
+        } else if (isVerified) {
+          fill = 'var(--sage-soft)';
+          stroke = 'var(--sage)';
+          textFill = 'var(--sage)';
+          strokeW = 2;
+        } else if (isPinnedHome) {
+          fill = 'var(--accent-soft)';
+          stroke = 'var(--accent-fill)';
+          textFill = 'var(--accent)';
+          strokeW = 2;
+        } else if (entered) {
+          fill = 'var(--surface)';
+          stroke = 'var(--text)';
+          textFill = 'var(--text)';
+          strokeW = 1.8;
+        }
+
+        if (isCursor && !isPlaying) {
+          stroke = 'var(--accent)';
+          strokeW = 2.4;
+          markup += `
+            <rect x="${(bx - 3.5).toFixed(1)}" y="${(by - 3.5).toFixed(1)}"
+                  width="${(bw + 7).toFixed(1)}" height="${(bh + 7).toFixed(1)}" rx="12"
+                  fill="var(--accent-soft)" />
+          `;
+        }
+
+        const label = entered ? formatDegree(entered, mode) : String(i + 1);
+        const fontSize = entered ? (count >= 8 ? 13 : 15) : 11;
+        const fontWeight = entered ? 750 : 500;
+        const beatW = Math.max(8, (bw - 8) * (0.35 + ((notes[i].beats || 1) / maxBeats) * 0.65));
+        const beatFill = isPlaying ? '#ffffff' : (isPinnedHome || isCursor ? 'var(--accent-fill)' : 'var(--border-strong)');
+
+        markup += `
+          <g class="contour-dot" data-note-idx="${i}">
+            <rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}"
+                  width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="9.5"
+                  fill="${fill}" stroke="${stroke}" stroke-width="${strokeW}" />
+            <text x="${p.x.toFixed(1)}" y="${(p.y + (entered ? 4.5 : 3.5)).toFixed(1)}"
+                  text-anchor="middle" fill="${textFill}"
+                  font-family="var(--font-mono)" font-size="${fontSize}" font-weight="${fontWeight}">${label}</text>
+            <rect x="${(p.x - beatW / 2).toFixed(1)}" y="${(by + bh - 4.5).toFixed(1)}"
+                  width="${beatW.toFixed(1)}" height="2.2" rx="1.1"
+                  fill="${beatFill}" opacity="${isPlaying ? 0.9 : 0.65}" />
+          </g>
+        `;
+        return;
+      }
+
+      // Level 2 Contour Dots (kept crisp and simple above Up/Same/Down pills)
       let fill = 'var(--surface)';
       let stroke = 'var(--text-muted)';
       let r = 7;
@@ -1365,22 +1621,10 @@ class TonicApp {
         fill = 'var(--accent-fill)';
         stroke = 'var(--bg)';
         r = 9.5;
-      } else if (isVerified) {
-        fill = 'var(--sage)';
-        stroke = 'var(--bg)';
-        r = 8.5;
-      } else if (isPinnedHome) {
-        fill = 'var(--accent-fill)';
-        stroke = 'var(--bg)';
-        r = 8.5;
       } else if (isDraggingThis) {
         fill = 'var(--accent-fill)';
         stroke = 'var(--bg)';
         r = 10;
-      } else if (isCursor) {
-        fill = 'var(--surface)';
-        stroke = 'var(--accent)';
-        r = 8.5;
       } else if (this.level.taskType === 'contour' && i === 0) {
         fill = 'var(--text)';
         stroke = 'var(--bg)';
@@ -1391,7 +1635,7 @@ class TonicApp {
         r = 6.8;
       }
 
-      if (isCursor || isDraggingThis) {
+      if (isDraggingThis) {
         markup += `
           <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${r + 6}"
                   fill="var(--accent-soft)" />
@@ -1401,7 +1645,7 @@ class TonicApp {
       markup += `
         <circle class="contour-dot" data-note-idx="${i}"
                 cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${r}"
-                fill="${fill}" stroke="${stroke}" stroke-width="${isCursor ? 2.4 : 2}" />
+                fill="${fill}" stroke="${stroke}" stroke-width="2" />
       `;
     });
 
@@ -1865,8 +2109,12 @@ class TonicApp {
     const wasMastered = isLevelMastered(this.progress, this.level.id);
     this.progress = recordRoundResult(this.progress, this.level.id, accuracy, {
       mode: this.melody.mode,
+      register: this.currentRegister(),
+      correctCount: isCorrect ? 1 : 0,
+      totalCount: 1,
       testedDegrees: [note.degree],
       missedDegrees: isCorrect ? [] : [note.degree],
+      confusionPairs: isCorrect ? [] : [{ expected: note.degree, entered: deg }],
       title: `1 vs 5 (${formatDegree(note.degree, this.melody.mode, note.octave, true)})`,
     });
     saveProgress(this.progress);
@@ -1975,6 +2223,9 @@ class TonicApp {
       roundDetails = {
         missedDegrees: grade.missedDegrees,
         testedDegrees: grade.testedDegrees,
+        confusionPairs: grade.perSlot
+          .filter((slot) => !slot.isCorrect && slot.enteredDegree)
+          .map((slot) => ({ expected: slot.expectedDegree, entered: slot.enteredDegree })),
         mode: this.melody.mode,
       };
     }
@@ -1982,9 +2233,13 @@ class TonicApp {
     const accuracy = totalCount > 0 ? correctCount / totalCount : 1;
     const wasMastered = isLevelMastered(this.progress, this.level.id);
     const melodyTitle = this.melody.isFamiliar ? this.melody.title : 'Fresh phrase';
-    const finalDetails = roundDetails
-      ? { ...roundDetails, title: melodyTitle }
-      : { mode: this.melody.mode, title: melodyTitle };
+    const finalDetails = {
+      ...(roundDetails || { mode: this.melody.mode }),
+      register: this.currentRegister(),
+      correctCount,
+      totalCount,
+      title: melodyTitle,
+    };
 
     this.progress = recordRoundResult(this.progress, this.level.id, accuracy, finalDetails);
     saveProgress(this.progress);
@@ -2008,6 +2263,7 @@ class TonicApp {
     this.el.dockLeftAnswering.classList.add('hidden');
     this.el.checkBtn.classList.add('hidden');
     this.el.nextBtn.classList.remove('hidden');
+    this.el.contourFrame.classList.toggle('is-submitted', this.isUnifiedMode());
 
     this.renderHeader();
     this.renderMilestoneDots();

@@ -1,7 +1,7 @@
 import { LEVELS, getLevelById } from './levels.js';
 
 const STORAGE_KEY = 'ear-melody-progress-v1';
-const MAX_HISTORY = 40;
+const MAX_HISTORY = 120;
 
 function createEmptyDegreeMap() {
   const map = {};
@@ -54,6 +54,14 @@ export function createEmptyProgress() {
     degreeStats: {
       major: createEmptyDegreeMap(),
       minor: createEmptyDegreeMap(),
+    },
+    confusion: {
+      major: {},
+      minor: {},
+    },
+    registerStats: {
+      melody: { attempts: 0, correct: 0, total: 0 },
+      bass: { attempts: 0, correct: 0, total: 0 },
     },
     history: [],
   };
@@ -135,6 +143,14 @@ export function loadProgress(storage = typeof localStorage !== 'undefined' ? loc
         major: mergeDegreeMap(base.degreeStats.major, parsed.degreeStats?.major),
         minor: mergeDegreeMap(base.degreeStats.minor, parsed.degreeStats?.minor),
       },
+      confusion: {
+        major: { ...(parsed.confusion?.major || {}) },
+        minor: { ...(parsed.confusion?.minor || {}) },
+      },
+      registerStats: {
+        melody: { ...base.registerStats.melody, ...(parsed.registerStats?.melody || {}) },
+        bass: { ...base.registerStats.bass, ...(parsed.registerStats?.bass || {}) },
+      },
       history,
     };
   } catch {
@@ -215,19 +231,97 @@ export function recordRoundResult(progress, levelId, accuracy, details = {}) {
 
   next.degreeStats[mode] = modeStats;
 
+  // Record exact degree confusion pairs (actual->entered) for coaching analysis
+  if (!next.confusion) {
+    next.confusion = { major: {}, minor: {} };
+  }
+  if (!next.confusion[mode]) {
+    next.confusion[mode] = {};
+  }
+  const missedPairs = [];
+  if (Array.isArray(details?.confusionPairs)) {
+    for (const pair of details.confusionPairs) {
+      if (!pair || !pair.expected || !pair.entered || pair.expected === pair.entered) continue;
+      const key = `${pair.expected}->${pair.entered}`;
+      next.confusion[mode][key] = (next.confusion[mode][key] || 0) + 1;
+      missedPairs.push(key);
+    }
+  }
+
+  // Record register accuracy (melody vs bass)
+  const reg = details?.register === 'bass' ? 'bass' : 'melody';
+  if (!next.registerStats) {
+    next.registerStats = {
+      melody: { attempts: 0, correct: 0, total: 0 },
+      bass: { attempts: 0, correct: 0, total: 0 },
+    };
+  }
+  const regStat = next.registerStats[reg] || { attempts: 0, correct: 0, total: 0 };
+  regStat.attempts += 1;
+  if (Number.isFinite(details?.correctCount) && Number.isFinite(details?.totalCount)) {
+    regStat.correct += details.correctCount;
+    regStat.total += details.totalCount;
+  } else {
+    regStat.correct += accuracy >= 0.999 ? 1 : 0;
+    regStat.total += 1;
+  }
+  next.registerStats[reg] = regStat;
+
   const existingHistory = Array.isArray(next.history) ? next.history : [];
+  const historyEntry = {
+    ts: details?.ts || Date.now(),
+    levelId,
+    accuracy: Number(accuracy.toFixed(3)),
+    mode,
+    register: reg,
+    title: details?.title || '',
+  };
+  if (missedPairs.length > 0) {
+    historyEntry.misses = missedPairs;
+  }
   next.history = [
     ...existingHistory,
-    {
-      ts: details?.ts || Date.now(),
-      levelId,
-      accuracy,
-      mode,
-      title: details?.title || '',
-    },
+    historyEntry,
   ].slice(-MAX_HISTORY);
 
   return next;
+}
+
+/**
+ * Build a clean, compact JSON export of the learner's full progress for
+ * coaching review and curriculum adaptation.
+ */
+export function buildProgressExport(progress) {
+  const overview = getProgressOverview(progress);
+  return {
+    exportedAt: new Date().toISOString(),
+    schemaVersion: progress.schemaVersion || 3,
+    summary: {
+      totalCompleted: overview.totalCompleted,
+      overallAccuracyPct: overview.overallAccuracy,
+      streak: overview.streak,
+      bestStreak: overview.bestStreak,
+      masteredCount: overview.masteredCount,
+      totalLevels: overview.totalLevels,
+      currentLevelId: progress.currentLevelId,
+    },
+    levels: overview.levelRows.map((row) => ({
+      id: row.id,
+      name: row.shortName,
+      attempts: row.attempts,
+      perfect: row.perfect,
+      goal: row.goal,
+      recentAccuracyPct: row.recentAccuracy,
+      masteryPct: row.mastery,
+    })),
+    degreeStats: progress.degreeStats,
+    confusion: progress.confusion || { major: {}, minor: {} },
+    registerStats: progress.registerStats || {
+      melody: { attempts: 0, correct: 0, total: 0 },
+      bass: { attempts: 0, correct: 0, total: 0 },
+    },
+    recentHistory: (progress.history || []).slice(-60),
+  };
 }
 
 /**

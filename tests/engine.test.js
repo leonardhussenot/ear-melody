@@ -20,6 +20,7 @@ import { LEVELS, getLevelById } from '../src/levels.js';
 import { FAMILIAR_MELODIES, getFamiliarMelodiesForLevel } from '../src/melodies.js';
 import { generateFreshMelody, pickMelodyForLevel } from '../src/generator.js';
 import {
+  buildProgressExport,
   createEmptyProgress,
   getDegreeWeights,
   getLevelMastery,
@@ -455,7 +456,7 @@ test('progress: per-mode degreeStats, adaptive weights, weakest summary, and v1 
   assert.equal(migratedV2.degreeStats.minor[3].seen, 0);
 });
 
-test('progress: history capping (40) and getProgressOverview metrics', () => {
+test('progress: history capping (120), confusion/register tracking, export, and getProgressOverview metrics', () => {
   let p = createEmptyProgress();
   const emptyOverview = getProgressOverview(p);
   assert.equal(emptyOverview.totalCompleted, 0);
@@ -469,43 +470,59 @@ test('progress: history capping (40) and getProgressOverview metrics', () => {
   const nowTs = new Date(2026, 5, 15, 14, 0, 0).getTime();
   const yesterdayTs = new Date(2026, 5, 14, 22, 0, 0).getTime();
 
-  // Record 45 rounds (5 yesterday, 40 today) to verify 40-entry cap & todayCount
+  // Record 125 rounds (5 yesterday, 120 today) to verify 120-entry cap & todayCount
   for (let i = 0; i < 5; i++) {
     p = recordRoundResult(p, 1, 1.0, {
       ts: yesterdayTs + i * 1000,
       mode: 'major',
+      register: 'melody',
+      correctCount: 5,
+      totalCount: 5,
       title: `Yesterday ${i}`,
     });
   }
-  for (let i = 0; i < 40; i++) {
-    p = recordRoundResult(p, 5, i % 2 === 0 ? 1.0 : 0.6, {
+  for (let i = 0; i < 120; i++) {
+    const isPerfect = i % 2 === 0;
+    p = recordRoundResult(p, 6, isPerfect ? 1.0 : 0.6, {
       ts: nowTs + i * 1000,
       mode: 'major',
-      missedDegrees: i % 2 === 0 ? [] : [6],
+      register: i % 3 === 0 ? 'bass' : 'melody',
+      correctCount: isPerfect ? 5 : 3,
+      totalCount: 5,
+      missedDegrees: isPerfect ? [] : [6],
       testedDegrees: [1, 3, 5, 6],
+      confusionPairs: isPerfect ? [] : [{ expected: 6, entered: 5 }],
       title: `Today ${i}`,
     });
   }
 
-  assert.equal(p.history.length, 40, 'History must be capped to last 40 rounds');
+  assert.equal(p.history.length, 120, 'History must be capped to last 120 rounds');
   assert.equal(p.history[0].title, 'Today 0');
-  assert.equal(p.history[39].title, 'Today 39');
+  assert.equal(p.history[119].title, 'Today 119');
+  assert.equal(p.confusion.major['6->5'], 60);
+  assert.equal(p.registerStats.bass.attempts, 40);
+  assert.equal(p.registerStats.melody.attempts, 85);
 
-  const overview = getProgressOverview(p, nowTs + 50000);
-  assert.equal(overview.totalCompleted, 45);
-  assert.equal(overview.todayCount, 40);
+  const exported = buildProgressExport(p);
+  assert.equal(exported.summary.totalCompleted, 125);
+  assert.equal(exported.confusion.major['6->5'], 60);
+  assert.equal(exported.recentHistory.length, 60);
+
+  const overview = getProgressOverview(p, nowTs + 150000);
+  assert.equal(overview.totalCompleted, 125);
+  assert.equal(overview.todayCount, 120);
   assert.equal(overview.masteredCount, 1); // Level 1 mastered with 5 perfect rounds
-  assert.equal(overview.overallAccuracy, 80); // 20x 1.0 + 20x 0.6 = 0.80
+  assert.equal(overview.overallAccuracy, 80); // 60x 1.0 + 60x 0.6 = 0.80
   assert.equal(overview.recentHistory.length, 20);
-  assert.equal(overview.recentHistory[0].title, 'Today 20');
+  assert.equal(overview.recentHistory[0].title, 'Today 100');
 
   const l1Row = overview.levelRows.find((r) => r.id === 1);
   assert.equal(l1Row.mastered, true);
   assert.equal(l1Row.perfect, 5);
 
   const deg6 = overview.degreeProfile.major.find((d) => d.degree === 6);
-  assert.equal(deg6.seen, 40);
-  assert.equal(deg6.missed, 20);
+  assert.equal(deg6.seen, 120);
+  assert.equal(deg6.missed, 60);
   assert.equal(deg6.accuracyPct, 50);
   assert.equal(deg6.isFocus, true);
 
